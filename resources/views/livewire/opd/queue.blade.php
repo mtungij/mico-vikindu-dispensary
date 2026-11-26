@@ -12,7 +12,7 @@
                     @forelse($visits as $visit)
                         @php($triage = $visit->latestCompletedTriageAssessment)
                         <tr class="border-t border-slate-100 dark:border-slate-800">
-                            <td class="py-3 font-semibold">{{ $queues->get($visit->id)?->queue_number ?? '-' }}</td>
+                            <td class="py-3 font-semibold">{{ $visit->currentQueue?->department_id === $visit->current_department_id ? $visit->currentQueue?->queue_number : '-' }}</td>
                             <td><a href="{{ route('patients.show', $visit->patient) }}" class="font-medium text-primary">{{ $visit->patient->fullName() }}</a><div class="text-xs text-slate-500">{{ $visit->patient->patient_number }}</div></td>
                             <td>{{ $visit->patient->ageLabel() }} / {{ $visit->patient->gender->value }}</td>
                             <td>@include('livewire.opd.partials.triage-summary', ['triage' => $triage, 'patient' => $visit->patient, 'compact' => true])</td>

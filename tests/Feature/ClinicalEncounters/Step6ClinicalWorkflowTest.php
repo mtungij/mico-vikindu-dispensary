@@ -345,11 +345,12 @@ class Step6ClinicalWorkflowTest extends TestCase
         $item->update(['quantity' => null]);
 
         Livewire::actingAs($admin)->test(OpdConsultation::class, ['visit' => $visit])
-            ->assertSee('Quantity: Missing')
+            ->assertSeeHtml('<dt class="font-medium">Quantity:</dt><dd>Missing</dd>')
             ->assertSee('Quantity must be corrected before completing consultation.')
             ->call('editPrescriptionItem', $item->id)
             ->assertSet('editingPrescriptionItemId', $item->id)
-            ->set('prescriptionItemForm.frequency', 'CUSTOM')
+            ->set('prescriptionItemForm.frequency_choice', 'custom')
+            ->set('prescriptionItemForm.custom_frequency', 'Every morning as directed')
             ->set('prescriptionItemForm.quantity', '6')
             ->call('updatePrescriptionItem')
             ->assertHasNoErrors()
@@ -1569,8 +1570,10 @@ class Step6ClinicalWorkflowTest extends TestCase
         $visit = $this->opdVisit($admin);
         $encounter = app(ClinicalEncounterService::class)->startEncounter($visit, $doctor);
         $service = $this->service('No Saved Result', 'NO-RESULT', 'laboratory_test', $admin);
+        $service->prices()->update(['amount' => 0]);
         $order = app(ClinicalEncounterService::class)->addLabOrder($encounter->refresh(), ['service_ids' => [$service->id]], $doctor);
         $order->update(['status' => 'result_ready']);
+        $this->assertTrue($order->items()->sole()->isFinanciallyCleared());
 
         Livewire::actingAs($doctor)
             ->test(OpdConsultation::class, ['visit' => $visit])
@@ -1815,7 +1818,7 @@ class Step6ClinicalWorkflowTest extends TestCase
         ], $admin);
 
         $this->assertSame('in_progress', $encounter->refresh()->status->value);
-        $this->assertSame(VisitStatus::AwaitingPharmacy, $visit->refresh()->visit_status);
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->refresh()->visit_status);
     }
 
     public function test_missing_opd_consult_permission_returns_403(): void
@@ -2809,6 +2812,7 @@ class Step6ClinicalWorkflowTest extends TestCase
                 'frequency' => 'TDS',
                 'duration_value' => 3,
                 'duration_unit' => 'days',
+                'quantity' => 9,
             ]],
         ], $admin);
 
@@ -2917,10 +2921,11 @@ class Step6ClinicalWorkflowTest extends TestCase
             'items' => [[
                 'medicine_id' => $medicine->id,
                 'medication_name' => 'Completed medicine',
-                'dose' => '1',
+                'dose' => '1 tablet',
                 'frequency' => 'OD',
                 'duration_value' => 1,
                 'duration_unit' => 'days',
+                'quantity' => 1,
             ]],
         ], $admin);
         $prescription->update(['status' => 'dispensed', 'dispensed_at' => now()]);

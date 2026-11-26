@@ -32,7 +32,8 @@ class OpdConsultationAvailabilityService
             $reason = $visit->visit_status === VisitStatus::Completed ? 'completed' : 'closed';
         } elseif ($active && $active->department_id === $visit->current_department_id && $active->status->value !== 'paused' && $visit->currentDepartment?->code === 'OPD'
             && in_array($visit->visit_status, [VisitStatus::InProgress, VisitStatus::InQueue, VisitStatus::InConsultation, VisitStatus::AwaitingDepartment, VisitStatus::AwaitingPayment, VisitStatus::AwaitingLab, VisitStatus::AwaitingSample, VisitStatus::Processing, VisitStatus::AwaitingVerification, VisitStatus::ResultsReady, VisitStatus::AwaitingResults], true)
-            && ! in_array($reason, ['admission', 'procedure'], true)) {
+            && ($reason !== 'admission'
+                || ($active->partial_completed_at && $visit->visit_status === VisitStatus::InConsultation))) {
             // An ongoing consultation may order services without being finalized.
             return ['allowed' => true];
         } elseif (! $reason) {

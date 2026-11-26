@@ -3,7 +3,6 @@
 namespace App\Livewire\Opd;
 
 use App\Enums\VisitStatus;
-use App\Models\PatientQueue;
 use App\Models\Visit;
 use App\Services\ClinicalEncounterService;
 use App\Support\Notifier;
@@ -41,6 +40,7 @@ class Queue extends Component
     {
         $visits = Visit::query()->forCurrentFacility()->with([
             'patient',
+            'currentQueue',
             'latestCompletedTriageAssessment.clinicalAlerts',
             'activeClinicalEncounter',
             'invoice',
@@ -56,7 +56,6 @@ class Queue extends Component
 
         return view('livewire.opd.queue', [
             'visits' => $visits,
-            'queues' => PatientQueue::query()->forCurrentFacility()->whereDate('queue_date', today())->get()->keyBy('visit_id'),
         ])->layout('components.layouts.app', ['title' => 'Foleni ya OPD', 'description' => 'Wagonjwa wanaosubiri consultation.']);
     }
 }

@@ -30,7 +30,7 @@
         $isReadOnly = $this->isReadOnly();
     @endphp
 
-    <div class="sticky top-16 z-20 rounded-md border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-card-dark">
+    <div class="rounded-md border border-slate-200 bg-white p-4 shadow-sm md:sticky md:top-16 md:z-20 dark:border-slate-700 dark:bg-card-dark">
         <div class="grid gap-3 md:grid-cols-6">
             <div><p class="text-xs text-slate-500">Patient</p><p class="font-semibold">{{ $visit->patient->fullName() }}</p><p class="text-xs text-slate-500">{{ $visit->patient->patient_number }}</p></div>
             <div><p class="text-xs text-slate-500">Age/Gender</p><p class="font-semibold">{{ $visit->patient->ageLabel() }} / {{ $visit->patient->gender?->label() ?? $visit->patient->gender?->value }}</p></div>
@@ -57,7 +57,7 @@
             <x-card><h3 class="mb-3 font-semibold">Clinical Timeline</h3><livewire:clinical.patient-timeline :patient="$visit->patient" /></x-card>
         </aside>
 
-        <main class="space-y-6">
+        <main class="min-w-0 space-y-6">
             <fieldset class="contents" @disabled($isReadOnly || (bool) $encounter->signed_off_at)>
             <div class="flex flex-wrap gap-2">
                 @foreach(['summary' => 'Summary', 'history' => 'History', 'exam' => 'Examination', 'diagnoses' => 'Diagnosis', 'orders' => 'Orders', 'results' => 'Results', 'plan' => 'Plan', 'follow' => 'Follow-up'] as $key => $label)

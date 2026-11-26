@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Enums\ClinicalEncounterType;
+use App\Enums\ClinicalOrderStatus;
+use App\Enums\LaboratoryResultStatus;
 use App\Enums\PrescriptionStatus;
 use App\Enums\ProcedureOrderStatus;
 use App\Enums\QueueStatus;
 use App\Enums\VisitStatus;
+use App\Models\ActivityLog;
 use App\Models\ClinicalEncounter;
 use App\Models\ClinicalProcedureOrder;
 use App\Models\Department;
@@ -20,6 +23,7 @@ use App\Models\Visit;
 use App\Models\WorkflowSetting;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 class VisitClosureService
@@ -42,6 +46,16 @@ class VisitClosureService
             $activeEncounter = $visit->clinicalEncounters()
                 ->whereIn('status', ['waiting', 'in_progress', 'signed_off', 'paused'])
                 ->latest('id')->first();
+            if ($activeEncounter?->partial_completed_at && $activeEncounter->department?->code === 'OPD'
+                && $activeEncounter->department->facility_id === $visit->facility_id) {
+                if (! in_array($visit->visit_status, [VisitStatus::AwaitingBed, VisitStatus::UnderObservation], true)
+                    && ($visit->current_department_id === $activeEncounter->department_id
+                        || ! $this->hasUnreleasedEligibleLaboratoryWork($visit))) {
+                    $this->returnToOpd($visit, $activeEncounter, $actor);
+                }
+
+                return $visit->refresh();
+            }
             if ($activeEncounter && ! $activeEncounter->partial_completed_at) {
                 if ($activeEncounter->encounter_type === ClinicalEncounterType::Rch
                     && $activeEncounter->department_id === $visit->destination_department_id
@@ -89,6 +103,110 @@ class VisitClosureService
 
             return $visit->refresh();
         });
+    }
+
+    public function returnToOpd(Visit $visit, ClinicalEncounter $encounter, $actor): void
+    {
+        $this->workflow->createQueue($visit, $encounter->department, $actor,
+            VisitStatus::InConsultation, 'Continue OPD consultation', true);
+    }
+
+    public function resumeOpdAfterLaboratory(Visit $visit, $actor): Visit
+    {
+        Gate::forUser($actor)->authorize('opd.consult');
+        abort_unless($actor->belongsToCurrentFacility() && $visit->facility_id === currentFacility()?->id, 403);
+
+        if (! $this->canResumeOpdAfterLaboratory($visit)) {
+            return $visit;
+        }
+
+        return DB::transaction(function () use ($visit, $actor): Visit {
+            $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            if ($this->canResumeOpdAfterLaboratory($visit)) {
+                $encounter = $visit->activeClinicalEncounter;
+                Gate::forUser($actor)->authorize('view', $encounter);
+                $previous = ['department_id' => $visit->current_department_id, 'status' => $visit->visit_status->value];
+                $this->completeDepartmentQueues($visit, 'LAB', $actor);
+                $this->returnToOpd($visit->refresh(), $encounter, $actor);
+                ActivityLog::query()->create([
+                    'user_id' => $actor->id,
+                    'event' => 'opd_consultation_resumed_after_laboratory',
+                    'subject_type' => $encounter::class,
+                    'subject_id' => $encounter->id,
+                    'old_values' => $previous,
+                    'new_values' => [
+                        'facility_id' => $visit->facility_id,
+                        'visit_id' => $visit->id,
+                        'department_id' => $encounter->department_id,
+                        'status' => VisitStatus::InConsultation->value,
+                    ],
+                    'ip_address' => request()?->ip(),
+                    'user_agent' => request()?->userAgent(),
+                ]);
+            }
+
+            return $visit->refresh();
+        });
+    }
+
+    private function canResumeOpdAfterLaboratory(Visit $visit): bool
+    {
+        if (! in_array($visit->visit_status, [VisitStatus::AwaitingPayment, VisitStatus::AwaitingLab,
+            VisitStatus::Serving, VisitStatus::AwaitingResults, VisitStatus::AwaitingVerification,
+            VisitStatus::Processing, VisitStatus::ResultsReady], true)
+            || ! in_array($visit->currentDepartment?->code, ['LAB', 'BIL', 'OPD'], true)) {
+            return false;
+        }
+
+        $encounter = $visit->activeClinicalEncounter;
+
+        return $encounter?->department?->code === 'OPD'
+            && $encounter->department->facility_id === $visit->facility_id
+            && $encounter->facility_id === $visit->facility_id && $encounter->patient_id === $visit->patient_id
+            && $encounter->status->value === 'in_progress'
+            && ($encounter->partial_completed_at || $encounter->laboratoryOrders()
+                ->where('facility_id', $visit->facility_id)
+                ->whereHas('items', fn ($query) => $query->where('result_status', LaboratoryResultStatus::Released->value))
+                ->exists())
+            && ! $visit->observationAdmissions()->where('facility_id', $visit->facility_id)
+                ->whereIn('status', ['awaiting_payment', 'awaiting_bed', 'admitted', 'under_observation', 'ready_for_discharge'])
+                ->exists()
+            && ! $this->hasUnreleasedEligibleLaboratoryWork($visit);
+    }
+
+    // The release and item decision callers hold the visit lock.
+    public function finishLaboratoryWork(LaboratoryOrder $order, $actor): bool
+    {
+        $visit = $order->visit;
+        if (! $visit || $order->facility_id !== $visit->facility_id) {
+            return false;
+        }
+
+        $allOrdersTerminal = $visit->laboratoryOrders()->where('facility_id', $visit->facility_id)
+            ->whereNotIn('status', [ClinicalOrderStatus::Completed->value, ClinicalOrderStatus::Cancelled->value])
+            ->doesntExist();
+        if (! $allOrdersTerminal && (! $this->isOpdClinicalVisit($visit)
+            || $this->hasUnreleasedEligibleLaboratoryWork($visit))) {
+            return false;
+        }
+
+        $this->completeDepartmentQueues($visit, 'LAB', $actor);
+        $visit->refresh();
+        $encounter = $visit->activeClinicalEncounter;
+        if (! $order->isDirectLaboratory() && $encounter) {
+            if ($encounter->department?->code === 'OPD' && $encounter->department->facility_id === $visit->facility_id) {
+                if (! in_array($visit->visit_status, [VisitStatus::Completed, VisitStatus::Cancelled, VisitStatus::Referred, VisitStatus::Discharged, VisitStatus::AwaitingBed, VisitStatus::UnderObservation], true)) {
+                    $this->returnToOpd($visit, $encounter, $actor);
+                }
+            } else {
+                $queue = $visit->queues()->where('department_id', $encounter->department_id)
+                    ->whereIn('queue_status', ['waiting', 'called', 'serving'])->latest()->first();
+                $this->workflow->updateCurrentDepartment($visit, $encounter->department, $actor, $queue);
+                $this->workflow->updateVisitStatus($visit, VisitStatus::InConsultation, $actor, $queue);
+            }
+        }
+
+        return true;
     }
 
     /** Read-only projection using the same blockers and priority as closure. */
@@ -190,6 +308,30 @@ class VisitClosureService
         });
     }
 
+    private function isOpdClinicalVisit(Visit $visit): bool
+    {
+        return ! $this->isRchClinicalVisit($visit) && $visit->clinicalEncounters()
+            ->where('facility_id', $visit->facility_id)
+            ->where('patient_id', $visit->patient_id)
+            ->whereHas('department', fn ($query) => $query->where('facility_id', $visit->facility_id)->where('code', 'OPD'))
+            ->exists();
+    }
+
+    private function hasUnreleasedEligibleLaboratoryWork(Visit $visit): bool
+    {
+        return $visit->laboratoryOrders()->where('facility_id', $visit->facility_id)
+            ->whereNotIn('status', ['completed', 'cancelled'])
+            ->whereHas('items', fn ($query) => $query
+                ->whereNotIn('status', ['completed', 'cancelled', 'not_performed', 'entered_in_error'])
+                ->where(fn ($result) => $result->whereNull('result_status')
+                    ->orWhere('result_status', '!=', LaboratoryResultStatus::Released->value))
+                ->where(fn ($item) => $item->financiallyCleared()
+                    // Include work already started under the audited laboratory override.
+                    ->orWhereNotNull('sample_id')
+                    ->orWhereIn('result_status', ['pending_verification', 'verified'])))
+            ->exists();
+    }
+
     private function isRchClinicalVisit(Visit $visit): bool
     {
         return $visit->destinationDepartment?->code === 'RCH'
@@ -260,6 +402,7 @@ class VisitClosureService
             ->whereNotIn('status', ['completed', 'cancelled'])
             ->whereHas('items', fn ($query) => $query
                 ->whereNull('sample_id')
+                ->when($this->isOpdClinicalVisit($visit), fn ($items) => $items->financiallyCleared())
                 ->where(fn ($query) => $query
                     ->whereNull('result_status')
                     ->orWhereNotIn('result_status', ['verified', 'released', 'cancelled', 'entered_in_error']))
@@ -330,6 +473,10 @@ class VisitClosureService
 
     private function hasPendingLaboratoryReview(Visit $visit): bool
     {
+        if ($this->isOpdClinicalVisit($visit)) {
+            return $this->hasUnreleasedEligibleLaboratoryWork($visit) || $this->hasReleasedUnreviewedResult($visit);
+        }
+
         $hasUnreleasedWork = LaboratoryOrder::query()
             ->where('visit_id', $visit->id)
             ->where('facility_id', $visit->facility_id)
@@ -354,6 +501,14 @@ class VisitClosureService
             'procedure' => [$rch ? VisitStatus::AwaitingDepartment : VisitStatus::AwaitingPayment, ['PRC', 'PRO']],
             'pharmacy' => [VisitStatus::AwaitingPharmacy, ['PHA']],
         ];
+
+        if (in_array('doctor_review', $blockers, true)
+            && ! array_intersect($blockers, ['admission', 'laboratory'])
+            && $priority['doctor_review'][0] === VisitStatus::AwaitingDoctorReview
+            && $this->isOpdClinicalVisit($visit)
+            && ! $this->hasUnreleasedEligibleLaboratoryWork($visit)) {
+            $priority = ['doctor_review' => $priority['doctor_review']] + $priority;
+        }
 
         foreach ($priority as $blocker => [$status, $codes]) {
             if (! in_array($blocker, $blockers, true)) {

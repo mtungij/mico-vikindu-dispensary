@@ -10,6 +10,7 @@ use App\Models\Department;
 use App\Models\Invoice;
 use App\Models\LaboratoryOrder;
 use App\Models\User;
+use App\Models\Visit;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +21,9 @@ class LaboratoryPaymentReleaseService
     public function releaseForInvoice(Invoice $invoice, User $actor): void
     {
         DB::transaction(function () use ($invoice, $actor): void {
+            if ($invoice->visit_id !== null) {
+                Visit::query()->where('facility_id', $invoice->facility_id)->lockForUpdate()->findOrFail($invoice->visit_id);
+            }
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
 
             $orders = LaboratoryOrder::query()

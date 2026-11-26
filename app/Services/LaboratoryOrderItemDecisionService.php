@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\VisitStatus;
 use App\Models\ActivityLog;
 use App\Models\InvoiceItem;
 use App\Models\LaboratoryOrder;
@@ -29,7 +28,6 @@ class LaboratoryOrderItemDecisionService
         private readonly BillingChargeService $charges,
         private readonly LaboratoryOrderStatusService $statuses,
         private readonly VisitClosureService $closure,
-        private readonly WorkflowService $workflow,
     ) {}
 
     public function decide(LaboratoryOrderItem $item, string $decision, string $reasonCode, ?string $detail, $actor): LaboratoryOrderItem
@@ -83,20 +81,7 @@ class LaboratoryOrderItemDecisionService
                 'terminal_decided_by' => $actor->id,
             ]);
             $this->statuses->recalculate($order, $actor);
-            if ($order->refresh()->status->value === 'completed') {
-                $otherOrders = LaboratoryOrder::query()->where('visit_id', $visit->id)->where('facility_id', $visit->facility_id)
-                    ->whereNotIn('status', ['completed', 'cancelled'])->exists();
-                if (! $otherOrders) {
-                    $this->closure->completeDepartmentQueues($visit, 'LAB', $actor);
-                    $activeEncounter = $visit->activeClinicalEncounter;
-                    if ($activeEncounter && ! $order->isDirectLaboratory()) {
-                        $opdQueue = $visit->queues()->where('department_id', $activeEncounter->department_id)
-                            ->whereIn('queue_status', ['waiting', 'called', 'serving'])->latest()->first();
-                        $this->workflow->updateCurrentDepartment($visit, $activeEncounter->department, $actor, $opdQueue);
-                        $this->workflow->updateVisitStatus($visit->refresh(), VisitStatus::InConsultation, $actor, $opdQueue);
-                    }
-                }
-            }
+            $this->closure->finishLaboratoryWork($order->refresh(), $actor);
             $this->closure->evaluate($visit, $actor);
             ActivityLog::query()->create([
                 'user_id' => $actor->id,

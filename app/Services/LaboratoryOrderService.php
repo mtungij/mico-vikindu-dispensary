@@ -39,6 +39,7 @@ class LaboratoryOrderService
     public function createOrder(ClinicalEncounter $encounter, array $data, $actor): LaboratoryOrder
     {
         return DB::transaction(function () use ($encounter, $data, $actor) {
+            Visit::query()->where('facility_id', $encounter->facility_id)->lockForUpdate()->findOrFail($encounter->visit_id);
             $services = $this->validatedServices($encounter, $data['service_ids'] ?? []);
             $this->coverage->ensureApproved($encounter, $services);
             $this->ensureNoDuplicateActiveTests($encounter, $services);

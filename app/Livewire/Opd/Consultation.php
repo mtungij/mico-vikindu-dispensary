@@ -118,9 +118,13 @@ class Consultation extends Component
             Gate::authorize('view', $policyEncounter);
         }
         try {
+            $closure = app(VisitClosureService::class);
+            $visit = $closure->resumeOpdAfterLaboratory($visit, auth()->user());
             $availability = app(OpdConsultationAvailabilityService::class)->resolve($visit, $latestEncounter);
             if (! $availability['allowed']) {
-                abort_if($availability['reason_code'] === 'conflict', 409, $availability['message']);
+                if ($availability['reason_code'] === 'conflict') {
+                    abort(response()->view('errors.workflow', ['message' => $availability['message']], 409));
+                }
                 if ($availability['show_history']) {
                     $this->workflowHistory = $availability;
                 } else {
@@ -129,7 +133,6 @@ class Consultation extends Component
                     return;
                 }
             }
-            $closure = app(VisitClosureService::class);
             if ($availability['allowed'] && $closure->hasReleasedUnreviewedResult($visit)) {
                 $visit = $closure->evaluate($visit, auth()->user());
             }

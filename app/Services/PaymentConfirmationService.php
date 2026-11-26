@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\PrescriptionItem;
+use App\Models\Visit;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -23,9 +24,20 @@ class PaymentConfirmationService
 
     public function confirmPayment(Invoice $invoice, PaymentMethod $method, float $amount, $actor, array $data = []): Payment
     {
-        return DB::transaction(function () use ($invoice, $method, $amount, $actor, $data): Payment {
+        $visitId = $invoice->visit_id;
+        $facilityId = currentFacility()?->id;
+        abort_unless($invoice->facility_id === $facilityId && $actor->belongsToCurrentFacility(), 403);
+
+        return DB::transaction(function () use ($invoice, $method, $amount, $actor, $data, $visitId, $facilityId): Payment {
+            // Laboratory release and order creation also lock the visit before billing or laboratory rows.
+            if ($visitId !== null) {
+                Visit::query()->where('facility_id', $facilityId)->lockForUpdate()->findOrFail($visitId);
+            }
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
-            abort_unless($invoice->facility_id === currentFacility()?->id && $actor->belongsToCurrentFacility(), 403);
+            if ($invoice->visit_id !== $visitId) {
+                throw ValidationException::withMessages(['invoice' => 'The invoice visit changed. Refresh the invoice and try again.']);
+            }
+            abort_unless($invoice->facility_id === $facilityId, 403);
             abort_unless(
                 $actor->can('billing.receive-payment') && $actor->can('billing.confirm-payment'),
                 403

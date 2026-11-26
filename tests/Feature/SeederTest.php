@@ -17,7 +17,7 @@ class SeederTest extends TestCase
 
         $this->assertDatabaseHas('users', [
             'name' => 'System Administrator',
-            'email' => 'admin@dispensary.test',
+            'email' => 'admin@gmail.com',
             'phone' => '0700000000',
             'status' => UserStatus::Active->value,
             'is_super_admin' => true,

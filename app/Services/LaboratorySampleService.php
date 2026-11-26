@@ -8,6 +8,7 @@ use App\Models\ActivityLog;
 use App\Models\LaboratoryOrder;
 use App\Models\LaboratorySample;
 use App\Models\LaboratorySampleRejectionReason;
+use App\Models\Visit;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -23,15 +24,18 @@ class LaboratorySampleService
 
     public function collectSample(LaboratoryOrder $order, array $data, $actor, bool $accept = false): LaboratorySample
     {
-        return DB::transaction(function () use ($order, $data, $actor, $accept) {
-            abort_unless($actor->can('laboratory.collect-sample'), 403, 'Huna ruhusa ya kukusanya sampuli.');
-            if ($accept) {
-                abort_unless($actor->can('laboratory.accept-sample'), 403, 'Huna ruhusa ya kukubali sampuli.');
-            }
+        abort_unless($actor->can('laboratory.collect-sample'), 403, 'Huna ruhusa ya kukusanya sampuli.');
+        if ($accept) {
+            abort_unless($actor->can('laboratory.accept-sample'), 403, 'Huna ruhusa ya kukubali sampuli.');
+        }
+        $facilityId = currentFacility()?->id;
+        abort_unless($order->facility_id === $facilityId && $actor->belongsToCurrentFacility(), 403, 'Order hii ni ya facility nyingine.');
 
+        return DB::transaction(function () use ($order, $data, $actor, $accept, $facilityId) {
+            Visit::query()->where('facility_id', $facilityId)->lockForUpdate()->findOrFail($order->visit_id);
             $order = LaboratoryOrder::query()->lockForUpdate()->findOrFail($order->id);
             abort_unless(
-                $order->facility_id === currentFacility()?->id && $actor->belongsToCurrentFacility(),
+                $order->facility_id === $facilityId,
                 403,
                 'Order hii ni ya facility nyingine.',
             );
@@ -61,8 +65,12 @@ class LaboratorySampleService
                     ->pluck('id')->map(fn ($id): int => (int) $id)->values();
             }
             if ($itemIds->isEmpty()) {
-                if ($order->items()->whereNotIn('status', ['cancelled', 'not_performed', 'entered_in_error', 'completed'])->exists()) {
+                $activeItems = $order->items()->whereNotIn('status', ['cancelled', 'not_performed', 'entered_in_error', 'completed']);
+                if ((clone $activeItems)->whereNull('sample_id')->exists()) {
                     throw ValidationException::withMessages(['payment' => 'Awaiting Payment: no financially cleared tests available.']);
+                }
+                if ($activeItems->whereNotNull('sample_id')->exists()) {
+                    throw ValidationException::withMessages(['order_item_ids' => 'Sampuli za vipimo hivi tayari zimekusanywa.']);
                 }
                 $storedItems = $order->items()->withTrashed()->get(['id', 'status', 'deleted_at']);
                 $message = $storedItems->isEmpty()
@@ -159,11 +167,15 @@ class LaboratorySampleService
 
     public function acceptSample(LaboratorySample $sample, $actor): LaboratorySample
     {
-        return DB::transaction(function () use ($sample, $actor): LaboratorySample {
-            abort_unless($actor->can('laboratory.accept-sample'), 403);
+        abort_unless($actor->can('laboratory.accept-sample'), 403);
+        $facilityId = currentFacility()?->id;
+        abort_unless($sample->facility_id === $facilityId && $actor->belongsToCurrentFacility(), 403, 'Sampuli hii ni ya facility nyingine.');
+
+        return DB::transaction(function () use ($sample, $actor, $facilityId): LaboratorySample {
+            Visit::query()->where('facility_id', $facilityId)->lockForUpdate()->findOrFail($sample->visit_id);
             $sample = LaboratorySample::query()->with('order')->lockForUpdate()->findOrFail($sample->id);
             abort_unless(
-                $sample->facility_id === currentFacility()?->id && $actor->belongsToCurrentFacility(),
+                $sample->facility_id === $facilityId,
                 403,
                 'Sampuli hii ni ya facility nyingine.',
             );

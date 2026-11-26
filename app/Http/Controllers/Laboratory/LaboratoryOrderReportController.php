@@ -46,7 +46,9 @@ class LaboratoryOrderReportController extends Controller
         try {
             return $reports->prepare($order);
         } catch (ValidationException $exception) {
-            abort(422, $exception->errors()['report'][0] ?? LaboratoryReportService::INCOMPLETE_MESSAGE);
+            abort(response()->view('errors.workflow', [
+                'message' => $exception->errors()['report'][0] ?? LaboratoryReportService::INCOMPLETE_MESSAGE,
+            ], 422));
         }
     }
 

@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\ClinicalOrderStatus;
 use App\Enums\LaboratoryResultStatus;
-use App\Enums\VisitStatus;
 use App\Models\ActivityLog;
 use App\Models\LaboratoryOrder;
 use App\Models\LaboratoryResult;
@@ -16,14 +15,15 @@ use Illuminate\Validation\ValidationException;
 class LaboratoryResultReleaseService
 {
     public function __construct(
-        private readonly WorkflowService $workflow,
         private readonly VisitClosureService $visitClosure,
     ) {}
 
     public function release(LaboratoryResult $result, $actor): LaboratoryResult
     {
-        return DB::transaction(function () use ($result, $actor) {
-            $visit = Visit::query()->lockForUpdate()->findOrFail($result->order->visit_id);
+        $visitId = $result->order->visit_id;
+
+        return DB::transaction(function () use ($result, $actor, $visitId) {
+            $visit = Visit::query()->lockForUpdate()->findOrFail($visitId);
             abort_unless($visit->facility_id === currentFacility()?->id && $result->facility_id === $visit->facility_id, 403);
             $item = $result->orderItem()->lockForUpdate()->firstOrFail();
             if (in_array($item->status, ['cancelled', 'not_performed', 'entered_in_error'], true)) {
@@ -32,6 +32,7 @@ class LaboratoryResultReleaseService
             $result = LaboratoryResult::query()->lockForUpdate()->findOrFail($result->id);
             app(LaboratoryPaymentGuard::class)->ensureItemProcessable($result->orderItem, $actor, 'release_result');
             if ($result->result_status === LaboratoryResultStatus::Released) {
+                $this->visitClosure->finishLaboratoryWork($result->order, $actor);
                 $this->visitClosure->evaluate($visit, $actor);
 
                 return $result->refresh();
@@ -86,37 +87,10 @@ class LaboratoryResultReleaseService
             ->exists();
         if (! $hasUnreleasedItems) {
             $order->update(['status' => ClinicalOrderStatus::Completed, 'completed_at' => now()]);
-            $visit = $order->visit;
-            if (! $visit) {
-                return;
-            }
+        }
 
-            $allVisitOrdersTerminal = LaboratoryOrder::query()
-                ->where('visit_id', $visit->id)
-                ->whereNotIn('status', [
-                    ClinicalOrderStatus::Completed->value,
-                    ClinicalOrderStatus::Cancelled->value,
-                ])
-                ->doesntExist();
-            if ($allVisitOrdersTerminal) {
-                $this->visitClosure->completeDepartmentQueues($visit, 'LAB', $actor);
-            }
-            if ($order->isDirectLaboratory() && $allVisitOrdersTerminal) {
-                $this->visitClosure->evaluate($visit->refresh(), $actor);
-
-                return;
-            }
-            $activeEncounter = $visit->activeClinicalEncounter;
-            if ($allVisitOrdersTerminal && $activeEncounter) {
-                $opdQueue = $visit->queues()
-                    ->where('department_id', $activeEncounter->department_id)
-                    ->whereIn('queue_status', ['waiting', 'called', 'serving'])
-                    ->latest()
-                    ->first();
-                $this->workflow->updateCurrentDepartment($visit, $activeEncounter->department, $actor, $opdQueue);
-                $this->workflow->updateVisitStatus($visit->refresh(), VisitStatus::InConsultation, $actor, $opdQueue);
-            }
-            $this->visitClosure->evaluate($visit->refresh(), $actor);
+        if ($this->visitClosure->finishLaboratoryWork($order, $actor)) {
+            $this->visitClosure->evaluate($order->visit, $actor);
         }
     }
 }

@@ -12,6 +12,7 @@ use App\Livewire\Laboratory\OrderShow;
 use App\Livewire\Laboratory\Queue as LaboratoryQueue;
 use App\Livewire\Laboratory\ResultEntry;
 use App\Livewire\Laboratory\VerifyResult;
+use App\Livewire\Opd\Consultation;
 use App\Livewire\Patients\Show as PatientShow;
 use App\Livewire\Reception\Queue as ReceptionQueue;
 use App\Models\ActivityLog;
@@ -29,6 +30,8 @@ use App\Models\PatientQueue;
 use App\Models\PaymentMethod;
 use App\Models\PaymentRefund;
 use App\Models\Permission;
+use App\Models\Prescription;
+use App\Models\PrescriptionItem;
 use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Models\ServicePrice;
@@ -59,6 +62,7 @@ use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\RoleSeeder;
 use Database\Seeders\SpecimenTypeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -892,6 +896,7 @@ class Step7LaboratoryManagementTest extends TestCase
     {
         $admin = $this->bootstrappedFacility();
         $test = $this->configuredTest($admin);
+        $test->service->prices()->update(['amount' => 0]);
         $order = app(LaboratoryOrderService::class)->createOrder(
             $this->encounter($admin),
             ['service_ids' => [$test->service_id]],
@@ -1224,6 +1229,189 @@ class Step7LaboratoryManagementTest extends TestCase
         $this->assertSame(1, ClinicalEncounter::query()->where('visit_id', $encounter->visit_id)->count());
     }
 
+    public static function outstandingLaboratoryOrderLayouts(): array
+    {
+        return ['same order with required review' => [false, true], 'separate order without Partial or required review' => [true, false]];
+    }
+
+    #[DataProvider('outstandingLaboratoryOrderLayouts')]
+    public function test_releasing_eligible_items_returns_to_same_opd_encounter_with_unpaid_items(bool $separateOrder, bool $doctorReview): void
+    {
+        $admin = $this->bootstrappedFacility();
+        $first = $this->configuredTest($admin);
+        $second = $this->additionalConfiguredTest($admin, $first, 'Reviewed Urinalysis', 'URI-RETURN');
+        $third = $this->additionalConfiguredTest($admin, $first, 'Unpaid Investigation', 'UNPAID-RETURN');
+        $encounter = $this->encounter($admin);
+        $visit = $encounter->visit;
+        $opd = Department::query()->forCurrentFacility()->where('code', 'OPD')->firstOrFail();
+        $visit->update(['current_department_id' => $opd->id, 'destination_department_id' => $opd->id]);
+        $encounter->update(['department_id' => $opd->id]);
+        WorkflowSetting::query()->updateOrCreate(
+            ['facility_id' => $visit->facility_id, 'key' => 'require_doctor_review_after_laboratory'],
+            ['value' => $doctorReview, 'created_by' => $admin->id],
+        );
+        $orders = app(LaboratoryOrderService::class);
+        $order = $orders->createOrder($encounter, [
+            'service_ids' => $separateOrder
+                ? [$first->service_id, $second->service_id]
+                : [$first->service_id, $second->service_id, $third->service_id],
+        ], $admin);
+        $outstandingOrder = $separateOrder
+            ? $orders->createOrder($encounter, ['service_ids' => [$third->service_id]], $admin)
+            : $order;
+        $firstItem = $order->items()->where('laboratory_test_id', $first->id)->sole();
+        $secondItem = $order->items()->where('laboratory_test_id', $second->id)->sole();
+        $unpaid = $outstandingOrder->items()->where('laboratory_test_id', $third->id)->sole();
+        $invoice = $visit->invoice()->sole();
+
+        $this->actingAs($admin);
+        if (! $separateOrder) {
+            Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+                ->set('form.clinical_summary', 'Initial assessment and investigations.')
+                ->call('partialConsultation')
+                ->assertHasNoErrors();
+            $this->assertSame(VisitStatus::InConsultation, $visit->refresh()->visit_status);
+            $this->assertSame($opd->id, $visit->current_department_id);
+            $this->get(route('opd.index'))->assertOk()->assertSee($visit->patient->patient_number)
+                ->assertSee($visit->currentQueue->queue_number);
+            $this->assertNull($visit->completed_at);
+            $this->assertNull($encounter->refresh()->completed_at);
+        }
+
+        $method = PaymentMethod::query()->create([
+            'facility_id' => $visit->facility_id, 'name' => 'Return cash', 'code' => 'CASH-RETURN',
+            'type' => 'cash', 'is_cash' => true, 'is_active' => true,
+        ]);
+        $confirmation = app(PaymentConfirmationService::class);
+        $allocations = [
+            $firstItem->invoice_item_id => (float) $firstItem->invoiceItem->patient_amount,
+            $secondItem->invoice_item_id => (float) $secondItem->invoiceItem->patient_amount,
+        ];
+        $selection = ['allocations' => $allocations, 'idempotency_key' => (string) Str::uuid()];
+        $payment = $confirmation->confirmPayment($invoice, $method, array_sum($allocations), $admin, $selection);
+        $this->assertSame($payment->id, $confirmation->confirmPayment($invoice, $method, array_sum($allocations), $admin, $selection)->id);
+
+        $technician = User::factory()->create();
+        StaffProfile::factory()->create(['user_id' => $technician->id, 'facility_id' => $visit->facility_id]);
+        $technician->givePermissionTo(['laboratory.collect-sample', 'laboratory.accept-sample', 'laboratory-results.enter']);
+        $samples = app(LaboratorySampleService::class);
+        try {
+            $samples->collectSample($outstandingOrder->refresh(), ['order_item_ids' => [$unpaid->id]], $technician, true);
+            $this->fail('A technician collected an unpaid investigation.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('payment', $exception->errors());
+        }
+        $this->assertNull($unpaid->refresh()->sample_id);
+        try {
+            app(LaboratoryResultService::class)->createDraft($unpaid, $technician);
+            $this->fail('A technician entered a result for an unpaid investigation.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('payment', $exception->errors());
+        }
+
+        $samples->collectSample($order->refresh(), ['order_item_ids' => [$firstItem->id, $secondItem->id]], $technician, true);
+        $verification = app(LaboratoryResultVerificationService::class);
+        $release = app(LaboratoryResultReleaseService::class);
+        $firstResult = $verification->verify($this->submitResult($firstItem->refresh(), $first, 13.4, $admin), $admin);
+        $secondResult = $verification->verify($this->submitResult($secondItem->refresh(), $second, 8.2, $admin), $admin);
+        $firstResult = $release->release($firstResult, $admin);
+        $this->assertSame('released', $firstResult->result_status->value);
+        $this->assertSame('verified', $secondItem->refresh()->result_status);
+        $this->assertSame('awaiting_payment', $unpaid->refresh()->status);
+        $this->assertNotSame($opd->id, $visit->refresh()->current_department_id);
+        $secondResult = $release->release($secondResult, $admin);
+        $returnQueue = $visit->refresh()->current_queue_id;
+        $this->assertSame($secondResult->released_at->toDateTimeString(), $release->release($secondResult, $admin)->released_at->toDateTimeString());
+        $this->assertSame($returnQueue, $visit->refresh()->current_queue_id);
+        $this->assertSame($opd->id, $visit->current_department_id);
+        $this->assertSame(VisitStatus::InConsultation, $visit->visit_status);
+        $this->assertNull($visit->completed_at);
+        $this->assertNull($encounter->refresh()->completed_at);
+        $this->assertSame('awaiting_payment', $unpaid->refresh()->status);
+        $this->assertFalse($unpaid->isFinanciallyCleared());
+        $this->assertSame('0.00', $unpaid->invoiceItem->paid_amount);
+        $this->assertSame($unpaid->invoiceItem->patient_amount, $invoice->refresh()->balance_amount);
+        $this->assertSame('pending', $outstandingOrder->refresh()->payment_status->value);
+        $this->assertFalse($visit->queues()->whereHas('department', fn ($query) => $query->where('code', 'LAB'))
+            ->whereIn('queue_status', ['waiting', 'called', 'serving'])->exists());
+
+        $this->get(route('opd.index'))->assertOk()->assertSee($visit->patient->patient_number)
+            ->assertSee($visit->currentQueue->queue_number);
+        $this->get(route('opd.consultation', $visit))->assertOk()->assertSee('Save Draft');
+        $this->get(route('billing.invoices.show', $invoice))->assertOk()->assertSee($third->name);
+
+        // An older release could leave the visit in Laboratory or Billing.
+        $prescription = Prescription::factory()->create([
+            'facility_id' => $visit->facility_id, 'patient_id' => $visit->patient_id,
+            'visit_id' => $visit->id, 'clinical_encounter_id' => $encounter->id,
+            'prescribed_by' => $admin->id, 'created_by' => $admin->id,
+        ]);
+        $medication = PrescriptionItem::factory()->create([
+            'prescription_id' => $prescription->id, 'created_by' => $admin->id,
+        ]);
+        $snapshot = fn (): array => [
+            $invoice->fresh()->getAttributes(),
+            $invoice->items()->orderBy('id')->get()->map->getAttributes()->all(),
+            $invoice->payments()->orderBy('id')->get()->map->getAttributes()->all(),
+            $payment->allocations()->orderBy('id')->get()->map->getAttributes()->all(),
+            $prescription->fresh()->getAttributes(), $medication->fresh()->getAttributes(),
+            $firstResult->fresh()->getAttributes(), $secondResult->fresh()->getAttributes(),
+            $encounter->fresh()->getAttributes(),
+            DB::table('laboratory_order_items')->whereIn('id', [$firstItem->id, $secondItem->id, $unpaid->id])->orderBy('id')->get()->all(),
+        ];
+        $before = $snapshot();
+        $this->createLaboratoryQueue($order->refresh(), $admin);
+        $audit = ActivityLog::query()->where('event', 'opd_consultation_resumed_after_laboratory')
+            ->where('subject_type', ClinicalEncounter::class)->where('subject_id', $encounter->id);
+        $this->actingAs($technician)->get(route('opd.consultation', $visit))->assertForbidden();
+        $this->assertFalse($audit->exists());
+        $clinician = User::factory()->create();
+        StaffProfile::factory()->create(['user_id' => $clinician->id, 'facility_id' => $visit->facility_id]);
+        $clinician->givePermissionTo(['opd.consult', 'opd.view-clinical-history']);
+        $this->actingAs($clinician)->get(route('opd.consultation', $visit))->assertOk()->assertSee('Save Draft');
+        $this->get(route('opd.consultation', $visit))->assertOk()->assertSee('Save Draft');
+        $this->assertEquals($before, $snapshot());
+        $entry = $audit->sole();
+        $this->assertSame($clinician->id, $entry->user_id);
+        $this->assertSame($visit->id, $entry->new_values['visit_id']);
+        $this->assertSame('awaiting_lab', $entry->old_values['status']);
+        $this->assertSame('in_consultation', $entry->new_values['status']);
+        $this->assertSame($returnQueue, $visit->refresh()->current_queue_id);
+        $this->assertSame(VisitStatus::InConsultation, $visit->visit_status);
+        $this->assertFalse($unpaid->refresh()->isFinanciallyCleared());
+
+        Livewire::actingAs($admin)->test(Consultation::class, ['visit' => $visit])
+            ->set('activeTab', 'results')
+            ->assertSee($third->name)
+            ->assertSee('Inasubiri malipo')
+            ->set('form.treatment_plan', 'Reviewed the released results and continued care.')
+            ->call('saveDraft')
+            ->assertHasNoErrors();
+        $release->markReviewed($firstResult, $admin);
+        $this->assertNotNull($firstResult->refresh()->reviewed_at);
+
+        $amount = (float) $unpaid->invoiceItem->patient_amount;
+        $confirmation->confirmPayment($invoice, $method, $amount, $admin, [
+            'allocations' => [$unpaid->invoice_item_id => $amount],
+            'idempotency_key' => (string) Str::uuid(),
+        ]);
+        $this->assertTrue($unpaid->refresh()->isFinanciallyCleared());
+        $this->assertSame('ready_for_collection', $unpaid->status);
+        $samples->collectSample($outstandingOrder->refresh(), ['order_item_ids' => [$unpaid->id]], $technician, true);
+        $last = $verification->verify($this->submitResult($unpaid->refresh(), $third, 7.5, $admin), $admin);
+        $release->release($last, $admin);
+        $this->assertSame('completed', $outstandingOrder->refresh()->status->value);
+        $this->assertSame($opd->id, $visit->refresh()->current_department_id);
+        $this->assertSame(VisitStatus::InConsultation, $visit->visit_status);
+        $this->assertSame(1, Visit::query()->where('patient_id', $visit->patient_id)->count());
+        $this->assertSame(1, $visit->clinicalEncounters()->count());
+        $this->assertSame(1, $visit->invoice()->count());
+        $this->assertSame(3, $invoice->items()->count());
+        $this->assertSame(2, $invoice->payments()->count());
+        $this->assertSame($separateOrder ? 2 : 1, $visit->laboratoryOrders()->count());
+        $this->assertSame('0.00', $invoice->refresh()->balance_amount);
+    }
+
     private function bootstrappedFacility(): User
     {
         $admin = User::factory()->superAdmin()->create(['email' => fake()->unique()->safeEmail()]);
@@ -1302,6 +1490,7 @@ class Step7LaboratoryManagementTest extends TestCase
     private function directLaboratoryOrderWithResult(User $admin): array
     {
         $test = $this->configuredTest($admin);
+        $test->service->prices()->update(['amount' => 0]);
         $encounter = $this->encounter($admin);
         $order = app(LaboratoryOrderService::class)->createOrder(
             $encounter,

@@ -3,12 +3,14 @@
         ? $item->results->sortByDesc('result_version')->first()
         : null;
     $resultStatus = $result?->result_status?->value ?? $item->result_status;
-    $displayStatus = $resultStatus ?: ($order->status?->value ?? (string) $order->status);
+    $displayStatus = $resultStatus ?: ($item->status === 'awaiting_payment'
+        ? $item->status
+        : ($order->status?->value ?? (string) $order->status));
     if ($displayStatus === 'result_ready' && ! $result) {
         $displayStatus = 'processing';
     }
     $statusLabels = [
-        'awaiting_payment' => 'Awaiting Payment',
+        'awaiting_payment' => __('laboratory_orders.awaiting_payment'),
         'ordered' => 'Ordered',
         'sample_pending' => 'In Processing',
         'sample_collected' => 'In Processing',

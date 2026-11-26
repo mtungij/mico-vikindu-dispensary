@@ -400,7 +400,11 @@ class ClinicalEncounterService
                 'partial_completed_by' => $actor->id,
                 'updated_by' => $actor->id,
             ]);
-            $this->visitClosure->evaluate($visit->refresh(), $actor);
+            if ($encounter->department?->code === 'OPD') {
+                $this->visitClosure->returnToOpd($visit, $encounter, $actor);
+            } else {
+                $this->visitClosure->evaluate($visit, $actor);
+            }
             $this->audit($actor, 'clinical_encounter_partial_completed', $encounter, [
                 'visit_id' => $visit->id,
                 'status' => $encounter->status->value,

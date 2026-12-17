@@ -7,6 +7,7 @@ use App\Enums\RchService;
 use App\Models\PatientQueue;
 use App\Models\User;
 use App\Models\Visit;
+use App\Services\TriageRoutingService;
 use App\Services\WorkflowService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -92,8 +93,14 @@ class Queue extends Component
     {
         return Visit::query()->forCurrentFacility()
             ->whereHas('destinationDepartment', fn ($query) => $query->where('code', 'RCH')->where('facility_id', currentFacility()?->id))
-            ->whereHas('triageAssessments', fn ($query) => $query->where('status', 'completed')->where('facility_id', currentFacility()?->id))
+            ->when($this->triageRequired(), fn ($query) => $query
+                ->whereHas('triageAssessments', fn ($triage) => $triage->where('status', 'completed')->where('facility_id', currentFacility()?->id)))
             ->whereNotIn('visit_status', ['cancelled', 'discharged', 'referred']);
+    }
+
+    private function triageRequired(): bool
+    {
+        return app(TriageRoutingService::class)->rchTriageRequired((int) currentFacility()?->id);
     }
 
     private function providers(): Builder
@@ -120,6 +127,6 @@ class Queue extends Component
         return view('livewire.rch.queue', [
             'visits' => $visits,
             'providers' => auth()->user()->can('rch.assign-provider') ? $this->providers()->orderBy('name')->get() : collect(),
-        ])->layout('components.layouts.app', ['title' => 'RCH Queue', 'description' => 'Patients who have completed Triage.']);
+        ])->layout('components.layouts.app', ['title' => 'RCH Queue', 'description' => $this->triageRequired() ? 'Patients who have completed Triage.' : 'Patients registered for RCH services.']);
     }
 }

@@ -28,6 +28,7 @@ class ReceptionWorkflowService
         private readonly LaboratoryOrderService $laboratoryOrders,
         private readonly PatientDuplicateDetectionService $duplicates,
         private readonly RchChildService $rchChildren,
+        private readonly TriageRoutingService $triageRouting,
     ) {}
 
     public function registerNewPatientAndVisit(array $patientData, array $payerData, array $visitData, array $serviceIds = [], $actor = null, array $duplicateReview = []): array
@@ -268,15 +269,15 @@ class ReceptionWorkflowService
     {
         $billing = Department::query()->where('facility_id', $visit->facility_id)->where('code', 'BIL')->first();
         $rch = $destination->code === 'RCH';
-        $status = ($paymentFirst || $rch) && $patientAmount > 0
-            ? VisitStatus::AwaitingPayment
-            : (($destination->requires_triage || $rch) ? VisitStatus::AwaitingTriage : VisitStatus::AwaitingDepartment);
-        $triage = $status === VisitStatus::AwaitingTriage
-            ? Department::query()->where('facility_id', $visit->facility_id)->where('code', 'TRI')->first()
-            : null;
-        if ($rch && (($status === VisitStatus::AwaitingPayment && ! $billing?->queue_enabled)
-            || ($status === VisitStatus::AwaitingTriage && ! $triage?->queue_enabled))) {
-            throw ValidationException::withMessages(['destination_department_id' => 'Configure the Billing and Triage queues before registering RCH visits.']);
+        $triage = null;
+        if (($paymentFirst || $rch) && $patientAmount > 0) {
+            $status = VisitStatus::AwaitingPayment;
+        } else {
+            $triage = $this->triageRouting->triageDepartment($destination);
+            $status = $triage ? VisitStatus::AwaitingTriage : VisitStatus::AwaitingDepartment;
+        }
+        if ($rch && $status === VisitStatus::AwaitingPayment && ! $billing?->queue_enabled) {
+            throw ValidationException::withMessages(['destination_department_id' => 'Configure the Billing queue before registering RCH visits.']);
         }
 
         $toDepartment = match ($status) {

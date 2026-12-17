@@ -55,7 +55,8 @@ class RchWorkflowService
             $definition = $service?->facility_id === $visit->facility_id ? RchService::tryFrom($service->code) : null;
             if (! $this->initialChargeCleared($visit)
                 || $visit->current_department_id !== $visit->destination_department_id
-                || ! $visit->latestCompletedTriageAssessment()->where('triage_assessments.patient_id', $visit->patient_id)->exists()
+                || ($this->triageRouting()->rchTriageRequired($visit->facility_id)
+                    && ! $visit->latestCompletedTriageAssessment()->where('triage_assessments.patient_id', $visit->patient_id)->exists())
                 || ! in_array($visit->visit_status, [VisitStatus::InQueue, VisitStatus::Called, VisitStatus::Serving, VisitStatus::InProgress, VisitStatus::AwaitingDepartment], true)) {
                 throw ValidationException::withMessages(['visit' => 'Clear the selected RCH service and complete Triage before starting the encounter.']);
             }
@@ -347,5 +348,10 @@ class RchWorkflowService
             'subject_type' => $encounter::class,
             'subject_id' => $encounter->id,
         ]);
+    }
+
+    private function triageRouting(): TriageRoutingService
+    {
+        return app(TriageRoutingService::class);
     }
 }

@@ -11,7 +11,7 @@ use Illuminate\Validation\ValidationException;
 
 class BillingWorkflowService
 {
-    public function __construct(private readonly WorkflowService $workflow, private readonly BillingAuditService $audit) {}
+    public function __construct(private readonly WorkflowService $workflow, private readonly BillingAuditService $audit, private readonly TriageRoutingService $triageRouting) {}
 
     public function createPaymentHandoff(Invoice $invoice, ?Department $source, Department $destination, string $reason, $actor): VisitPaymentHandoff
     {
@@ -94,24 +94,13 @@ class BillingWorkflowService
      */
     private function paymentReleaseTarget(Department $destination, int $facilityId): array
     {
-        if ($destination->requires_triage || $destination->code === 'RCH') {
-            $triage = Department::query()
-                ->where('facility_id', $facilityId)
-                ->where('code', 'TRI')
-                ->where('queue_enabled', true)
-                ->when($destination->code === 'RCH', fn ($query) => $query->where('is_active', true))
-                ->first();
-
-            if ($triage) {
-                return [$triage, VisitStatus::InProgress];
-            }
-        }
-
-        if ($destination->code === 'RCH') {
+        try {
+            $triage = $this->triageRouting->triageDepartment($destination);
+        } catch (ValidationException) {
             throw ValidationException::withMessages(['destination' => 'An active Triage queue is required for RCH.']);
         }
 
-        return [$destination, VisitStatus::InProgress];
+        return [$triage ?? $destination, VisitStatus::InProgress];
     }
 
     private function canReleaseVisitAfterPayment($visit): bool

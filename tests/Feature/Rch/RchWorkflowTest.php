@@ -12,11 +12,13 @@ use App\Livewire\Rch\Immunization\Administer;
 use App\Livewire\Rch\Postnatal\Visit as PncScreen;
 use App\Livewire\Rch\Pregnancies\AncVisit as AncScreen;
 use App\Livewire\Rch\Queue;
+use App\Livewire\Rch\Settings\Preferences as RchPreferences;
 use App\Models\ActivityLog;
 use App\Models\AncVisit;
 use App\Models\ChildGrowthMeasurement;
 use App\Models\Department;
 use App\Models\Facility;
+use App\Models\FacilitySetting;
 use App\Models\FamilyPlanningVisit;
 use App\Models\ImmunizationAdministration;
 use App\Models\InsuranceProvider;
@@ -212,6 +214,54 @@ class RchWorkflowTest extends TestCase
         $this->assertSame('500.00', $return->invoice->items()->sole()->total_amount);
         $this->assertSame($return->id, app(AppointmentService::class)->checkIn($appointment, $receptionist)->visit_id);
         $this->assertDatabaseCount('patients', 1);
+    }
+
+    public function test_rch_visit_skips_triage_when_rch_triage_is_switched_off(): void
+    {
+        Livewire::test(RchPreferences::class)
+            ->assertSet('triageRequired', true)
+            ->set('triageRequired', false)
+            ->call('save')->assertHasNoErrors();
+        $this->assertSame('0', FacilitySetting::query()->where('facility_id', $this->facility->id)->where('key', 'rch.triage_required')->value('value'));
+
+        $visit = $this->register(RchService::ChildMonitoring);
+        $this->assertSame('BIL', $visit->currentDepartment->code);
+        $this->pay($visit->invoice, 500);
+        $visit->refresh();
+
+        $this->assertSame('RCH', $visit->currentDepartment->code);
+        $this->assertSame('RCH', $visit->currentQueue->department->code);
+        $this->assertFalse($visit->queues()->where('department_id', $this->department('TRI')->id)->exists());
+
+        $doctor = $this->staff('doctor');
+        Livewire::actingAs($doctor)->test(Queue::class)->assertSee($visit->patient->fullName());
+        $this->actingAs($doctor)->get(route('rch.encounter', $visit))->assertOk()->assertSee('Child Growth Monitoring');
+        $this->assertDatabaseCount('rch_encounters', 1);
+    }
+
+    public function test_free_rch_visit_without_triage_goes_straight_to_the_rch_queue(): void
+    {
+        FacilitySetting::query()->create(['facility_id' => $this->facility->id, 'key' => 'rch.triage_required', 'value' => '0', 'type' => 'boolean', 'group' => 'rch']);
+
+        $visit = $this->register(RchService::FamilyPlanning)->refresh();
+
+        $this->assertSame('awaiting_department', $visit->visit_status->value);
+        $this->assertSame('RCH', $visit->currentDepartment->code);
+        $this->assertSame('RCH', $visit->currentQueue->department->code);
+    }
+
+    public function test_rch_registration_is_rejected_when_triage_is_required_but_the_triage_queue_is_off(): void
+    {
+        $this->department('TRI')->update(['queue_enabled' => false]);
+
+        try {
+            $this->register(RchService::FamilyPlanning);
+            $this->fail('RCH registration continued without a usable Triage queue.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('destination_department_id', $exception->errors());
+        }
+
+        $this->assertDatabaseCount('visits', 0);
     }
 
     public function test_insured_rch_visit_with_configured_coverage_goes_straight_to_triage(): void

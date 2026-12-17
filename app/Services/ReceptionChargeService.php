@@ -24,6 +24,7 @@ class ReceptionChargeService
         private readonly FacilitySetupService $settings,
         private readonly ServicePricingService $pricing,
         private readonly InvoiceService $invoices,
+        private readonly TriageRoutingService $triageRouting,
     ) {}
 
     public function resolveRegistrationService(Facility $facility, bool $isNewPatient): ?Service
@@ -77,7 +78,7 @@ class ReceptionChargeService
                 ?? throw ValidationException::withMessages(['consultation_service_id' => 'Select an active RCH service for this facility.']);
         }
 
-        if (! $this->bool($facility, 'auto_add_consultation_fee', true) || ! $this->bool($facility, 'require_consultation_service', true) || ! $destination->requires_consultation) {
+        if (! $this->consultationFeeApplies($facility, $destination)) {
             return null;
         }
 
@@ -216,7 +217,7 @@ class ReceptionChargeService
             $this->resolveRegistrationPrice($registration, $payerType, $insuranceProviderId, $corporateAccountId);
         }
 
-        if ($destination->requires_consultation || $destination->code === 'RCH') {
+        if ($destination->code === 'RCH' || $this->consultationFeeApplies($facility, $destination)) {
             if (! $consultationService && $visitType !== 'emergency') {
                 throw ValidationException::withMessages(['consultation_service_id' => 'Chagua consultation service kwa destination hii.']);
             }
@@ -226,6 +227,17 @@ class ReceptionChargeService
         }
 
         return [$registration, $consultationService];
+    }
+
+    /**
+     * A consultation service is demanded only when the destination needs a
+     * consultation and the facility has consultation charging switched on.
+     */
+    private function consultationFeeApplies(Facility $facility, Department $destination): bool
+    {
+        return $destination->requires_consultation
+            && $this->bool($facility, 'auto_add_consultation_fee', true)
+            && $this->bool($facility, 'require_consultation_service', true);
     }
 
     private function shouldApplyRegistrationFee(string $visitType, Department $destination): bool
@@ -481,8 +493,14 @@ class ReceptionChargeService
             return 'Cashier/Billing';
         }
 
-        if ($destination?->requires_triage || $destination?->code === 'RCH') {
-            return 'Triage';
+        if ($destination) {
+            try {
+                if ($this->triageRouting->triageDepartment($destination)) {
+                    return 'Triage';
+                }
+            } catch (ValidationException) {
+                return 'Triage';
+            }
         }
 
         return strtoupper((string) $destination?->code) === 'LAB' ? 'Laboratory' : 'Destination Queue';

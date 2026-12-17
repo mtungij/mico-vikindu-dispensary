@@ -135,6 +135,96 @@ class Step5FoundationTest extends TestCase
         $this->assertNotNull($result['queue']);
     }
 
+    public function test_opd_registration_without_consultation_service_succeeds_when_facility_disables_consultation_charging(): void
+    {
+        $admin = $this->bootstrappedFacility();
+        $department = Department::query()->where('code', 'OPD')->firstOrFail();
+        $department->update(['queue_enabled' => true, 'requires_consultation' => true, 'requires_triage' => false]);
+        foreach (['auto_add_consultation_fee', 'require_consultation_service'] as $key) {
+            FacilitySetting::query()->updateOrCreate(['facility_id' => currentFacility()->id, 'key' => $key], ['value' => '0', 'type' => 'boolean', 'group' => 'reception_billing']);
+        }
+
+        $result = app(ReceptionWorkflowService::class)->registerNewPatientAndVisit([
+            'first_name' => 'Ka',
+            'last_name' => 'Ke',
+            'gender' => 'female',
+            'age_years' => 30,
+            'patient_status' => 'active',
+        ], ['payer_type' => 'cash', 'is_primary' => true], [
+            'visit_type' => 'new_patient',
+            'payer_type' => 'cash',
+            'destination_department_id' => $department->id,
+            'consultation_service_id' => null,
+            'priority' => 'normal',
+            'source' => 'walk_in',
+            'require_payment_before_service' => false,
+        ], [], $admin);
+
+        $this->assertSame($department->id, $result['visit']->destination_department_id);
+        $this->assertFalse($result['invoice']?->items()->where('item_type', 'consultation')->exists() ?? false);
+    }
+
+    public function test_opd_patient_goes_straight_to_opd_when_triage_queue_is_switched_off(): void
+    {
+        $admin = $this->bootstrappedFacility();
+        [$department, $consultation] = $this->opdConsultation();
+        $department->update(['queue_enabled' => true, 'requires_triage' => true]);
+        Department::query()->where('code', 'TRI')->update(['queue_enabled' => false]);
+        app(ServicePricingService::class)->createPriceVersion($consultation, ['payer_type' => 'cash', 'amount' => 0, 'currency' => 'TZS'], $admin);
+
+        $preview = app(ReceptionChargeService::class)->buildChargePreview(currentFacility(), true, $department->id, $consultation->id, ['payer_type' => 'cash', 'require_payment_before_service' => false]);
+        $this->assertSame('Destination Queue', $preview['next_step']);
+
+        $result = app(ReceptionWorkflowService::class)->registerNewPatientAndVisit([
+            'first_name' => 'Bila',
+            'last_name' => 'Triage',
+            'gender' => 'male',
+            'age_years' => 40,
+            'patient_status' => 'active',
+        ], ['payer_type' => 'cash', 'is_primary' => true], [
+            ...$this->visitData($department, $consultation),
+            'require_payment_before_service' => false,
+        ], [], $admin);
+
+        $this->assertSame('awaiting_department', $result['visit']->visit_status->value);
+        $this->assertSame($department->id, $result['visit']->current_department_id);
+        $this->assertNotNull($result['queue']);
+        $this->assertSame($department->id, $result['queue']->department_id);
+    }
+
+    public function test_opd_registration_still_requires_consultation_service_when_consultation_charging_is_enabled(): void
+    {
+        $admin = $this->bootstrappedFacility();
+        $department = Department::query()->where('code', 'OPD')->firstOrFail();
+        $department->update(['queue_enabled' => true, 'requires_consultation' => true, 'requires_triage' => false]);
+        foreach (['auto_add_consultation_fee', 'require_consultation_service'] as $key) {
+            FacilitySetting::query()->updateOrCreate(['facility_id' => currentFacility()->id, 'key' => $key], ['value' => '1', 'type' => 'boolean', 'group' => 'reception_billing']);
+        }
+
+        try {
+            app(ReceptionWorkflowService::class)->registerNewPatientAndVisit([
+                'first_name' => 'No',
+                'last_name' => 'Consult',
+                'gender' => 'male',
+                'age_years' => 30,
+                'patient_status' => 'active',
+            ], ['payer_type' => 'cash', 'is_primary' => true], [
+                'visit_type' => 'new_patient',
+                'payer_type' => 'cash',
+                'destination_department_id' => $department->id,
+                'consultation_service_id' => null,
+                'priority' => 'normal',
+                'source' => 'walk_in',
+                'require_payment_before_service' => false,
+            ], [], $admin);
+            $this->fail('OPD registration continued without a required consultation service.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('consultation_service_id', $exception->errors());
+        }
+
+        $this->assertSame(0, Visit::query()->count());
+    }
+
     public function test_new_cash_opd_registration_with_free_registration_and_paid_consultation_saves_from_final_step(): void
     {
         $admin = $this->bootstrappedFacility();

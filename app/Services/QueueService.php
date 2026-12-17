@@ -13,17 +13,29 @@ class QueueService
 
     public function createQueue(Visit $visit, $actor): ?PatientQueue
     {
-        $department = $visit->visit_status === VisitStatus::AwaitingTriage
-            ? Department::query()
+        $status = $visit->visit_status;
+        $department = $visit->destinationDepartment;
+
+        if ($status === VisitStatus::AwaitingTriage) {
+            $triage = Department::query()
                 ->where('facility_id', $visit->facility_id)
                 ->where('code', 'TRI')
-                ->first()
-            : $visit->destinationDepartment;
+                ->where('queue_enabled', true)
+                ->where('is_active', true)
+                ->first();
+
+            // Never strand a patient: with no usable Triage queue, go straight to the destination.
+            if ($triage) {
+                $department = $triage;
+            } else {
+                $status = VisitStatus::AwaitingDepartment;
+            }
+        }
 
         if (! $department || ! $department->queue_enabled) {
             return null;
         }
 
-        return $this->workflow->createQueue($visit, $department, $actor, $visit->visit_status);
+        return $this->workflow->createQueue($visit, $department, $actor, $status);
     }
 }

@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Permission;
 use App\Models\Role;
+use App\Services\WorkflowModeService;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -46,6 +47,10 @@ class RolePermissionSeeder extends Seeder
 
             $role->syncPermissions($permissions);
         }
+
+        // syncPermissions() just stripped any cashier rights the billing-only
+        // "reception receives payment" switch granted; put them back.
+        app(WorkflowModeService::class)->reapplyReceptionCashierPermissions();
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }

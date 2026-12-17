@@ -2,9 +2,11 @@
 
 namespace App\Livewire\Settings\Workflow;
 
+use App\Enums\WorkflowMode;
 use App\Models\Department;
 use App\Models\DepartmentQueue;
 use App\Models\WorkflowSetting;
+use App\Services\WorkflowModeService;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Component;
@@ -12,13 +14,45 @@ use Masmerise\Toaster\Toaster as Notifier;
 
 class Index extends Component
 {
+    /**
+     * Workflow rules the code actually reads, with their defaults. Other
+     * workflow_settings rows are legacy and have no effect, so they are
+     * neither shown nor rewritten here.
+     */
+    public const ACTIVE_SETTINGS = [
+        'allow_emergency_override' => [
+            'label' => 'Emergency aruke malipo ya kwanza',
+            'description' => 'Mgonjwa wa emergency anaenda moja kwa moja kwenye huduma bila kulipa kwanza. Ukizima, hata emergency analipa kwanza.',
+            'default' => true,
+        ],
+        'require_doctor_review_after_laboratory' => [
+            'label' => 'Daktari apitie majibu ya maabara',
+            'description' => 'Majibu ya maabara yakitoka, daktari lazima ayapitie kabla visit haijafungwa.',
+            'default' => false,
+        ],
+    ];
+
     public array $settings = [];
+
     public array $queues = [];
 
-    public function mount(): void
+    public string $workflowMode = 'full';
+
+    public bool $receptionReceivesPayment = false;
+
+    public function mount(WorkflowModeService $modes): void
     {
         Gate::authorize('workflow.manage-settings');
-        $this->settings = WorkflowSetting::query()->forCurrentFacility()->pluck('value', 'key')->map(fn ($value) => (bool) ($value[0] ?? $value))->all();
+        $this->workflowMode = $modes->forFacility(currentFacility())->value;
+        $this->receptionReceivesPayment = $modes->receptionReceivesPayment(currentFacility());
+        $stored = WorkflowSetting::query()->forCurrentFacility()
+            ->whereIn('key', array_keys(self::ACTIVE_SETTINGS))
+            ->pluck('value', 'key');
+        $this->settings = collect(self::ACTIVE_SETTINGS)
+            ->map(fn (array $meta, string $key) => $stored->has($key)
+                ? filter_var(is_array($stored[$key]) ? reset($stored[$key]) : $stored[$key], FILTER_VALIDATE_BOOL)
+                : $meta['default'])
+            ->all();
         $this->queues = DepartmentQueue::query()->forCurrentFacility()->get()->mapWithKeys(fn ($queue) => [$queue->id => [
             'queue_prefix' => $queue->queue_prefix,
             'is_active' => $queue->is_active,
@@ -30,7 +64,7 @@ class Index extends Component
     public function save(): void
     {
         Gate::authorize('workflow.manage-settings');
-        foreach ($this->settings as $key => $value) {
+        foreach (array_intersect_key($this->settings, self::ACTIVE_SETTINGS) as $key => $value) {
             WorkflowSetting::query()->updateOrCreate(['facility_id' => currentFacility()?->id, 'key' => $key], ['value' => (bool) $value, 'type' => 'boolean', 'group' => 'workflow', 'updated_by' => auth()->id()]);
         }
         foreach ($this->queues as $id => $data) {
@@ -45,6 +79,23 @@ class Index extends Component
         Notifier::success('Workflow settings updated.');
     }
 
+    public function saveWorkflowMode(WorkflowModeService $modes): void
+    {
+        Gate::authorize('workflow.manage-settings');
+        $facility = currentFacility();
+        abort_unless($facility, 404);
+        $validated = $this->validate([
+            'workflowMode' => ['required', 'in:'.collect(WorkflowMode::cases())->pluck('value')->implode(',')],
+            'receptionReceivesPayment' => ['boolean'],
+        ]);
+        $mode = WorkflowMode::from($validated['workflowMode']);
+        // Reception payments are a billing-only feature; never persist it as on in full mode.
+        $this->receptionReceivesPayment = $mode === WorkflowMode::BillingOnly && $validated['receptionReceivesPayment'];
+
+        $modes->update($facility, $mode, $this->receptionReceivesPayment, auth()->user());
+        Notifier::success('Workflow mode imehifadhiwa. Inatumika kwa visits mpya.');
+    }
+
     public function render(): View
     {
         Department::query()->forCurrentFacility()->where('queue_enabled', true)->whereDoesntHave('departmentQueue')->get()->each(function (Department $department): void {
@@ -53,7 +104,8 @@ class Index extends Component
         });
 
         return view('livewire.settings.workflow.index', [
-            'workflowSettings' => WorkflowSetting::query()->forCurrentFacility()->orderBy('key')->get(),
+            'workflowSettings' => self::ACTIVE_SETTINGS,
+            'workflowModes' => WorkflowMode::cases(),
             'departmentQueues' => DepartmentQueue::query()->forCurrentFacility()->with('department')->orderBy('queue_prefix')->get(),
         ])->layout('components.layouts.app', ['title' => 'Workflow Settings', 'description' => 'Facility patient movement and queue rules.']);
     }

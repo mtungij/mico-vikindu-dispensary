@@ -15,10 +15,12 @@ use App\Models\InsuranceProvider;
 use App\Models\LaboratoryTest;
 use App\Models\Patient;
 use App\Models\Service;
+use App\Models\Visit;
 use App\Services\PatientDuplicateDetectionService;
 use App\Services\PatientSearchService;
 use App\Services\ReceptionChargeService;
 use App\Services\ReceptionWorkflowService;
+use App\Services\WorkflowModeService;
 use App\Support\Notifier;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
@@ -76,6 +78,13 @@ class Index extends Component
 
     public ?int $newPatientConsultationServiceId = null;
 
+    /** Ticket modal shown after a number-only registration. */
+    public bool $showTicketModal = false;
+
+    public ?int $ticketVisitId = null;
+
+    public ?string $ticketNextUrl = null;
+
     public function mount(): void
     {
         Gate::authorize('viewAny', Patient::class);
@@ -107,8 +116,75 @@ class Index extends Component
         $this->duplicateReviewFingerprint = null;
         $this->activeVisitOverrideReason = '';
         $this->newPatientConsultationServiceId = null;
+        if ($this->quickMode()) {
+            $this->prefillQuickVisit();
+        }
         $this->showModal = true;
         $this->refreshChargePreview();
+    }
+
+    /** Billing-only facilities use one short screen instead of the six-step wizard. */
+    public function quickMode(): bool
+    {
+        return app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility());
+    }
+
+    /** Whether the number-only form needs a service picker: only when the facility charges consultation. */
+    public function quickChargesConsultation(): bool
+    {
+        $facility = currentFacility();
+        $destination = $facility && $this->visit->destination_department_id
+            ? Department::query()->forCurrentFacility()->find($this->visit->destination_department_id)
+            : null;
+
+        return $destination !== null && app(ReceptionChargeService::class)->consultationFeeApplies($facility, $destination);
+    }
+
+    /** Short form: OPD, cash, payment first, and the first OPD consultation preselected. */
+    private function prefillQuickVisit(): void
+    {
+        $opd = Department::query()->forCurrentFacility()->where('code', 'OPD')->where('is_active', true)->first();
+        $this->visit->destination_department_id = $opd?->id;
+        $this->visit->require_payment_before_service = true;
+        $this->visit->consultation_service_id = $opd
+            ? Service::query()->forCurrentFacility()->where('is_active', true)->where('service_type', 'consultation')
+                ->where('department_id', $opd->id)->orderBy('id')->value('id')
+            : null;
+        $this->newPatientConsultationServiceId = $this->visit->consultation_service_id;
+    }
+
+    /** Billing-only: one click, no patient details; the patient gets today's next number. */
+    public function quickSave(ReceptionWorkflowService $workflow): mixed
+    {
+        abort_unless($this->quickMode(), 404);
+        Gate::authorize('create', Patient::class);
+        $this->resetErrorBag();
+
+        try {
+            $result = $workflow->registerNumberOnly($this->visit->data(), auth()->user());
+        } catch (ValidationException $exception) {
+            $this->showValidationFailure($exception);
+
+            return null;
+        }
+
+        $this->showModal = false;
+        Notifier::success('Namba '.$result['daily_number'].' imesajiliwa.');
+
+        // Print the ticket first; "Endelea" then goes on to payment (or stays here).
+        $this->ticketVisitId = $result['visit']->id;
+        $this->ticketNextUrl = $this->nextUrlAfterRegistration($result);
+        $this->showTicketModal = true;
+
+        return null;
+    }
+
+    public function continueAfterTicket(): mixed
+    {
+        $next = $this->ticketNextUrl;
+        $this->reset('showTicketModal', 'ticketVisitId', 'ticketNextUrl');
+
+        return $next ? $this->redirect($next) : null;
     }
 
     public function searchDuplicates(PatientDuplicateDetectionService $detector): void
@@ -438,7 +514,25 @@ class Index extends Component
         $this->showModal = false;
         Notifier::success('patients.created');
 
-        return $this->redirectRoute('patients.show', $result['patient']);
+        return $this->redirectAfterRegistration($result);
+    }
+
+    private function redirectAfterRegistration(array $result): mixed
+    {
+        return $this->redirect($this->nextUrlAfterRegistration($result) ?? route('patients.show', $result['patient']));
+    }
+
+    /** Billing-only reception doubles as cashier: go straight to taking the consultation fee. */
+    private function nextUrlAfterRegistration(array $result): ?string
+    {
+        $invoice = $result['invoice'] ?? null;
+        if ($invoice && (float) $invoice->refresh()->balance_amount > 0
+            && app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility())
+            && auth()->user()->can('billing.receive-payment')) {
+            return route('billing.invoices.show', $invoice);
+        }
+
+        return null;
     }
 
     public function render(): View
@@ -460,7 +554,7 @@ class Index extends Component
             ? Patient::query()->forCurrentFacility()->with(['latestVisit', 'activeVisit.currentDepartment', 'activeVisit.invoice', 'activeVisit.laboratoryOrders'])->find($this->selectedPatientId)
             : null;
 
-        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::cases(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
+        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::selectable(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'quickMode' => $this->quickMode(), 'quickChargesConsultation' => $this->quickChargesConsultation(), 'ticketVisit' => $this->ticketVisitId ? Visit::query()->forCurrentFacility()->with(['patient', 'consultationService', 'invoice'])->find($this->ticketVisitId) : null, 'registrationPayerTypes' => app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility()) ? [PayerType::Cash] : PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
             ->layout('components.layouts.app', ['title' => 'Wagonjwa', 'description' => 'Sajili wagonjwa na fungua visits.']);
     }
 

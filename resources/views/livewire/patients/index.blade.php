@@ -41,7 +41,10 @@
         <div class="mt-4">{{ $patients->links() }}</div>
     </x-card>
 
-    <x-modal :show="$showModal" title="Sajili Mgonjwa" close="$set('showModal', false)" maxWidth="6xl">
+    <x-modal :show="$showModal" title="Sajili Mgonjwa" close="$set('showModal', false)" :maxWidth="$quickMode ? '2xl' : '6xl'">
+        @if($quickMode)
+            @include('livewire.patients.partials.quick-registration')
+        @else
         <form wire:submit="save" class="space-y-5">
             <div class="grid gap-2 sm:grid-cols-6">
                 @foreach([1 => 'Tafuta', 2 => 'Binafsi', 3 => 'Mawasiliano', 4 => 'Malipo', 5 => 'Visit', 6 => 'Hakiki'] as $n => $label)
@@ -81,32 +84,7 @@
                         <x-input-error :messages="$errors->get('personal.primary_phone')" class="mt-2" />
                         <x-secondary-button type="button" wire:click="searchDuplicates" class="mt-3"><x-lucide-search class="h-4 w-4" /> Kagua duplicate</x-secondary-button>
                         <x-input-error :messages="$errors->get('duplicate')" class="mt-2" />
-                        @if(($duplicates['status'] ?? 'none') !== 'none')
-                            @php($severity = $duplicates['status'])
-                            <div class="mt-3 rounded-md border p-4 {{ $severity === 'exact' ? 'border-red-300 bg-red-50 text-red-900' : 'border-amber-300 bg-amber-50 text-amber-900' }}">
-                                <p class="font-semibold">{{ $severity === 'exact' ? 'Mgonjwa huyu anaonekana tayari yupo kwenye mfumo. Chagua rekodi iliyopo.' : 'Kuna mgonjwa anayefanana. Hakiki rekodi iliyopo kabla ya kuunda mpya.' }}</p>
-                                <div class="mt-3 space-y-2">
-                                    @foreach($duplicates['matches'] as $duplicateMatch)
-                                        @php($matchedPatient = $duplicateMatch['patient'])
-                                        <div class="rounded border border-current/20 bg-white/60 p-3" wire:key="duplicate-match-{{ $matchedPatient->id }}">
-                                            <p class="font-semibold">{{ $matchedPatient->fullName() }} · {{ $matchedPatient->patient_number }}</p>
-                                            <p class="text-xs">{{ implode(', ', $duplicateMatch['reasons']) }}</p>
-                                            @if($matchedPatient->activeVisit)<p class="mt-1 text-xs font-semibold">Active visit: {{ $matchedPatient->activeVisit->visit_number }}</p>@endif
-                                            <div class="mt-2 flex flex-wrap gap-2"><x-primary-button type="button" wire:click="selectExistingPatient({{ $matchedPatient->id }})">Select Patient</x-primary-button><a href="{{ route('patients.show', $matchedPatient) }}" class="rounded-md border border-slate-400 px-3 py-2 text-xs font-semibold">View Patient</a>@if($matchedPatient->activeVisit)<a href="{{ route('patients.show', $matchedPatient) }}" class="rounded-md border border-amber-500 px-3 py-2 text-xs font-semibold">Open Active Visit</a>@endif</div>
-                                        </div>
-                                    @endforeach
-                                </div>
-                                @if($severity === 'exact')
-                                    @can('patients.override-duplicate-warning')
-                                        @if(!$showStrongDuplicateOverride)<x-secondary-button type="button" wire:click="requestDuplicateOverride" class="mt-3">Request New Record Override</x-secondary-button>@else<div class="mt-3 space-y-2"><p class="font-semibold">Thibitisha kuwa huyu ni mgonjwa tofauti na eleza sababu.</p><x-textarea wire:model="duplicateOverrideReason" rows="2" placeholder="Sababu ya kuunda rekodi mpya" /><x-input-error :messages="$errors->get('duplicateOverrideReason')" /><x-primary-button type="button" wire:click="confirmDuplicateOverride">Confirm New Record Override</x-primary-button>@if($confirmDuplicateCreation)<p class="text-sm font-semibold text-emerald-700">Duplicate override approved</p>@endif</div>@endif
-                                    @endcan
-                                @else
-                                    @if($severity === 'probable')<div class="mt-3"><x-textarea wire:model="duplicateOverrideReason" rows="2" placeholder="Kwa nini huyu ni mgonjwa tofauti?" /><x-input-error :messages="$errors->get('duplicateOverrideReason')" /></div>@endif
-                                    <x-secondary-button type="button" wire:click="confirmDifferentPatient" class="mt-3">This is a Different Patient</x-secondary-button>
-                                    @if($confirmDuplicateCreation)<p class="mt-2 text-sm font-semibold text-emerald-700">Confirmed as a different patient.</p>@endif
-                                @endif
-                            </div>
-                        @endif
+                        @include('livewire.patients.partials.duplicate-review')
                     </div>
                 </div>
             @endif
@@ -120,7 +98,7 @@
             @endif
 
             @if($step === 4)
-                <div class="grid gap-4 md:grid-cols-2"><div><x-input-label value="Payer type" /><x-select-input wire:model.live="payer.payer_type">@foreach($payerTypes as $p)<option value="{{ $p->value }}">{{ $p->label() }}</option>@endforeach</x-select-input></div>@if($payer->payer_type === 'insurance')<div><x-input-label value="Provider" /><x-select-input wire:model.live="payer.insurance_provider_id"><option value="">Chagua</option>@foreach($providers as $provider)<option value="{{ $provider->id }}">{{ $provider->name }}</option>@endforeach</x-select-input></div><div><x-input-label value="Membership" /><x-text-input wire:model="payer.membership_number" /></div>@endif @if($payer->payer_type === 'corporate')<div><x-input-label value="Corporate" /><x-select-input wire:model.live="payer.corporate_account_id"><option value="">Chagua</option>@foreach($corporates as $corp)<option value="{{ $corp->id }}">{{ $corp->name }}</option>@endforeach</x-select-input></div>@endif</div>
+                <div class="grid gap-4 md:grid-cols-2"><div><x-input-label value="Payer type" /><x-select-input wire:model.live="payer.payer_type">@foreach($registrationPayerTypes as $p)<option value="{{ $p->value }}">{{ $p->label() }}</option>@endforeach</x-select-input></div>@if($payer->payer_type === 'insurance')<div><x-input-label value="Provider" /><x-select-input wire:model.live="payer.insurance_provider_id"><option value="">Chagua</option>@foreach($providers as $provider)<option value="{{ $provider->id }}">{{ $provider->name }}</option>@endforeach</x-select-input></div><div><x-input-label value="Membership" /><x-text-input wire:model="payer.membership_number" /></div>@endif @if($payer->payer_type === 'corporate')<div><x-input-label value="Corporate" /><x-select-input wire:model.live="payer.corporate_account_id"><option value="">Chagua</option>@foreach($corporates as $corp)<option value="{{ $corp->id }}">{{ $corp->name }}</option>@endforeach</x-select-input></div>@endif</div>
             @endif
 
             @if($step === 5)
@@ -155,5 +133,44 @@
                 @endif
             </div>
         </form>
+        @endif
+    </x-modal>
+
+    <x-modal :show="$showTicketModal" title="Tiketi ya mgonjwa" close="continueAfterTicket" maxWidth="md">
+        @if($ticketVisit)
+            <div
+                x-data="{
+                    paper: (() => { try { return localStorage.getItem('ticketPaper') || '80'; } catch (e) { return '80'; } })(),
+                    choose(size) { this.paper = size; try { localStorage.setItem('ticketPaper', size); } catch (e) {} },
+                    print() { window.open(@js(route('reception.visits.ticket', $ticketVisit)) + '?paper=' + this.paper, 'visit-ticket', 'width=420,height=640'); },
+                }"
+                class="space-y-5"
+            >
+                <div class="rounded-lg border-2 border-dashed border-slate-300 p-5 text-center dark:border-slate-600">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Namba ya mgonjwa</p>
+                    <p class="mt-1 text-4xl font-extrabold tracking-wide text-slate-900 dark:text-slate-100">{{ $ticketVisit->patient?->fullName() }}</p>
+                    <p class="mt-2 text-sm text-slate-500">{{ $ticketVisit->consultationService?->name }} · {{ $ticketVisit->registered_at?->format('d/m/Y H:i') }}</p>
+                    @if((float) ($ticketVisit->invoice?->balance_amount ?? 0) > 0)
+                        <p class="mt-1 text-sm font-semibold text-amber-700 dark:text-amber-300">Lipa TSh {{ number_format((float) $ticketVisit->invoice->balance_amount) }}</p>
+                    @endif
+                </div>
+
+                <div>
+                    <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Ukubwa wa karatasi ya printer</p>
+                    <div class="mt-2 grid grid-cols-2 gap-3">
+                        @foreach(['80' => '80mm', '58' => '58mm'] as $size => $label)
+                            <button type="button" x-on:click="choose('{{ $size }}')"
+                                :class="paper === '{{ $size }}' ? 'border-primary bg-primary/5 text-primary' : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-200'"
+                                class="rounded-lg border-2 px-4 py-3 text-sm font-semibold">{{ $label }}</button>
+                        @endforeach
+                    </div>
+                </div>
+
+                <div class="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-between">
+                    <x-secondary-button type="button" wire:click="continueAfterTicket">{{ $ticketNextUrl ? 'Endelea kwenye malipo' : 'Funga' }}</x-secondary-button>
+                    <x-primary-button type="button" x-on:click="print()"><x-lucide-printer class="h-4 w-4" /> Print tiketi</x-primary-button>
+                </div>
+            </div>
+        @endif
     </x-modal>
 </div>

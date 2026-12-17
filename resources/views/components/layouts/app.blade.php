@@ -86,6 +86,7 @@
             ['label' => 'Dental Reports', 'icon' => 'chart-no-axes-combined', 'route' => 'reports.dental.patients', 'active' => 'reports.dental.*', 'enabled' => $user?->can('dental.reports.view') ?? false],
             ['label' => 'Kituo', 'icon' => 'building-2', 'route' => 'settings.facility', 'enabled' => $user?->can('facility.view') ?? false],
             ['label' => 'Departments', 'icon' => 'network', 'route' => 'settings.departments.index', 'enabled' => $user?->can('departments.view') ?? false],
+            ['label' => 'Workflow', 'icon' => 'workflow', 'route' => 'settings.workflow', 'enabled' => $user?->can('workflow.manage-settings') ?? false],
             ['label' => 'Vyeo', 'icon' => 'briefcase-medical', 'route' => 'settings.job-titles.index', 'enabled' => $user?->can('job-titles.view') ?? false],
             ['label' => 'Service Categories', 'icon' => 'folder-open', 'route' => 'settings.service-categories.index', 'enabled' => $user?->can('service-categories.view') ?? false],
             ['label' => 'Services', 'icon' => 'heart-pulse', 'route' => 'settings.services.index', 'enabled' => $user?->can('services.view') ?? false],

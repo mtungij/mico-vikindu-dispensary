@@ -233,7 +233,7 @@ class ReceptionChargeService
      * A consultation service is demanded only when the destination needs a
      * consultation and the facility has consultation charging switched on.
      */
-    private function consultationFeeApplies(Facility $facility, Department $destination): bool
+    public function consultationFeeApplies(Facility $facility, Department $destination): bool
     {
         return $destination->requires_consultation
             && $this->bool($facility, 'auto_add_consultation_fee', true)
@@ -509,7 +509,7 @@ class ReceptionChargeService
     private function paymentBeforeService(Facility $facility, string $visitType, bool $requested): bool
     {
         if ($visitType !== 'emergency') {
-            return $requested;
+            return $requested || app(WorkflowModeService::class)->facilityIsBillingOnly($facility);
         }
         $bypass = WorkflowSetting::query()->where('facility_id', $facility->id)->where('key', 'allow_emergency_override')->value('value');
 

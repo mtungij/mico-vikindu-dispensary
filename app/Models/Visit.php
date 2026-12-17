@@ -6,6 +6,8 @@ use App\Enums\PayerType;
 use App\Enums\VisitPriority;
 use App\Enums\VisitStatus;
 use App\Enums\VisitType;
+use App\Enums\WorkflowMode;
+use App\Services\WorkflowModeService;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -22,7 +24,17 @@ class Visit extends Model
 
     protected function casts(): array
     {
-        return ['visit_type' => VisitType::class, 'payer_type' => PayerType::class, 'visit_status' => VisitStatus::class, 'priority' => VisitPriority::class, 'arrived_at' => 'datetime', 'registered_at' => 'datetime', 'checked_in_at' => 'datetime', 'completed_at' => 'datetime', 'cancelled_at' => 'datetime'];
+        return ['visit_type' => VisitType::class, 'payer_type' => PayerType::class, 'visit_status' => VisitStatus::class, 'workflow_mode' => WorkflowMode::class, 'priority' => VisitPriority::class, 'arrived_at' => 'datetime', 'registered_at' => 'datetime', 'checked_in_at' => 'datetime', 'completed_at' => 'datetime', 'cancelled_at' => 'datetime'];
+    }
+
+    protected static function booted(): void
+    {
+        // Snapshot the facility mode so later mode changes never reroute this visit.
+        static::creating(function (Visit $visit): void {
+            if (blank($visit->getAttributes()['workflow_mode'] ?? null)) {
+                $visit->workflow_mode = app(WorkflowModeService::class)->forFacility($visit->facility_id);
+            }
+        });
     }
 
     public function scopeForCurrentFacility(Builder $query): Builder

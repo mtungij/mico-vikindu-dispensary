@@ -294,7 +294,7 @@ class Index extends Component
             'jobTitles' => JobTitle::query()->forCurrentFacility()->where('is_active', true)->orderBy('name')->get(),
             'roles' => Role::query()->forCurrentFacility()->where('is_active', true)->orderBy('display_name')->get(),
             'permissions' => Permission::query()->orderBy('module')->orderBy('name')->get()->groupBy('module'),
-            'genders' => Gender::cases(),
+            'genders' => Gender::selectable(),
             'maritalStatuses' => MaritalStatus::cases(),
             'employmentCategories' => EmploymentCategory::cases(),
             'employmentStatuses' => EmploymentStatus::cases(),

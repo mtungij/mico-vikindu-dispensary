@@ -31,6 +31,11 @@ class VisitService
             throw ValidationException::withMessages(['consultation_service_id' => 'Huduma si active au si ya facility hii.']);
         }
 
+        if (app(WorkflowModeService::class)->facilityIsBillingOnly($patient->facility_id)
+            && ($data['payer_type'] ?? null) !== PayerType::Cash->value) {
+            throw ValidationException::withMessages(['payer_type' => 'Kituo kinatumia mode ya kufuatilia malipo pekee: wagonjwa wa cash tu wanaruhusiwa.']);
+        }
+
         $status = $this->determineInitialStatus(PayerType::from($data['payer_type']), (bool) ($data['require_payment_before_service'] ?? true), $department);
 
         $visit = Visit::query()->create([

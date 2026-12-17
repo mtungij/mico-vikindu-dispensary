@@ -1,15 +1,48 @@
 <div class="space-y-6">
-    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        @foreach($workflowSettings as $setting)
-            <label class="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-                <span class="pr-4">
-                    <span class="block text-sm font-medium text-slate-900 dark:text-slate-100">{{ str($setting->key)->replace('_', ' ')->title() }}</span>
-                    <span class="text-xs text-slate-500 dark:text-slate-400">Facility workflow rule</span>
+    <form wire:submit="saveWorkflowMode" class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Workflow mode ya kituo</h2>
+        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Mabadiliko yanatumika kwa visits mpya tu. Visits zilizo wazi zinamaliza kwa mode zilizoanza nayo.</p>
+
+        <div class="mt-4 grid gap-3 md:grid-cols-2">
+            @foreach($workflowModes as $mode)
+                <label wire:key="workflow-mode-{{ $mode->value }}" class="flex cursor-pointer items-start gap-3 rounded-lg border p-4 {{ $workflowMode === $mode->value ? 'border-primary bg-primary/5' : 'border-slate-200 dark:border-slate-700' }}">
+                    <input type="radio" wire:model.live="workflowMode" value="{{ $mode->value }}" class="mt-1 text-primary focus:ring-primary">
+                    <span>
+                        <span class="block text-sm font-medium text-slate-900 dark:text-slate-100">{{ $mode->label() }}</span>
+                        <span class="block text-xs text-slate-500 dark:text-slate-400">{{ $mode->description() }}</span>
+                    </span>
+                </label>
+            @endforeach
+        </div>
+        <x-input-error :messages="$errors->get('workflowMode')" />
+
+        @if($workflowMode === \App\Enums\WorkflowMode::BillingOnly->value)
+            <label class="mt-4 flex items-start gap-3 text-sm">
+                <x-checkbox wire:model="receptionReceivesPayment" class="mt-0.5" />
+                <span>
+                    <span class="font-medium text-slate-900 dark:text-slate-100">Reception apokee malipo</span>
+                    <span class="block text-slate-500 dark:text-slate-400">Reception anafanya kazi ya cashier pia: anapokea malipo ya consultation, vipimo na dawa.</span>
                 </span>
-                <input type="checkbox" wire:model="settings.{{ $setting->key }}" class="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+            </label>
+        @endif
+
+        <div class="mt-4 flex justify-end">
+            <x-primary-button type="submit">Hifadhi mode</x-primary-button>
+        </div>
+    </form>
+
+    <div class="grid gap-4 md:grid-cols-2">
+        @foreach($workflowSettings as $key => $setting)
+            <label wire:key="workflow-setting-{{ $key }}" class="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                <span class="pr-4">
+                    <span class="block text-sm font-medium text-slate-900 dark:text-slate-100">{{ $setting['label'] }}</span>
+                    <span class="text-xs text-slate-500 dark:text-slate-400">{{ $setting['description'] }}</span>
+                </span>
+                <input type="checkbox" wire:model="settings.{{ $key }}" class="h-5 w-5 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
             </label>
         @endforeach
     </div>
+    <p class="-mt-3 text-xs text-slate-500 dark:text-slate-400">Triage ya OPD inawashwa kwenye Departments → "Requires Triage"; ya RCH kwenye RCH Preferences.</p>
 
     <div class="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <div class="border-b border-slate-200 px-4 py-3 dark:border-slate-700">

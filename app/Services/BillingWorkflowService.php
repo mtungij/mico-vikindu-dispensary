@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\VisitStatus;
 use App\Models\Department;
+use App\Models\Visit;
 use App\Models\Invoice;
 use App\Models\VisitPaymentHandoff;
 use Illuminate\Support\Facades\DB;
@@ -48,7 +49,7 @@ class BillingWorkflowService
             if (! $destination) {
                 throw ValidationException::withMessages(['destination' => 'Destination haijasanidiwa.']);
             }
-            [$target, $status] = $this->paymentReleaseTarget($destination, $invoice->facility_id);
+            [$target, $status] = $this->paymentReleaseTarget($destination, $handoff->visit);
             $this->workflow->transferPatient($handoff->visit, $target, $handoff->reason ?: 'Released after payment', $actor, $status, false, null, true);
             $handoff->update(['status' => 'released', 'released_by' => $actor->id, 'released_at' => now()]);
             $this->audit->record('billing_handoff_released', $handoff);
@@ -83,7 +84,7 @@ class BillingWorkflowService
                 return;
             }
 
-            [$target, $status] = $this->paymentReleaseTarget($destination, $invoice->facility_id);
+            [$target, $status] = $this->paymentReleaseTarget($destination, $visit);
             $this->workflow->transferPatient($visit, $target, 'Released after full payment', $actor, $status, false, null, true);
             $this->audit->record('billing_invoice_released_after_payment', $invoice);
         });
@@ -92,10 +93,10 @@ class BillingWorkflowService
     /**
      * @return array{0: Department, 1: VisitStatus}
      */
-    private function paymentReleaseTarget(Department $destination, int $facilityId): array
+    private function paymentReleaseTarget(Department $destination, ?Visit $visit): array
     {
         try {
-            $triage = $this->triageRouting->triageDepartment($destination);
+            $triage = $this->triageRouting->triageDepartment($destination, $visit);
         } catch (ValidationException) {
             throw ValidationException::withMessages(['destination' => 'An active Triage queue is required for RCH.']);
         }

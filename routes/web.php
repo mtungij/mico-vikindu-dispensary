@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Billing\BillingInvoicePrintController;
+use App\Http\Controllers\Reception\VisitTicketPrintController;
 use App\Http\Controllers\Billing\CashierSessionPrintController;
 use App\Http\Controllers\Billing\ReceiptPrintController;
 use App\Http\Controllers\Clinical\ClinicalEncounterPrintController;
@@ -363,6 +364,7 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
         Route::get('patients/{patient}/card/print', [PatientCardController::class, 'print'])->middleware('permission:patients.print-card')->name('patients.card.print');
         Route::get('patients/{patient}/documents/{document}/view', [PatientDocumentController::class, 'view'])->name('patients.documents.view');
         Route::get('patients/{patient}/documents/{document}/download', [PatientDocumentController::class, 'download'])->name('patients.documents.download');
+        Route::get('reception/visits/{visit}/ticket', VisitTicketPrintController::class)->middleware('permission:workflow.print-ticket|reception.register-patient')->name('reception.visits.ticket');
         Route::get('reception', ReceptionIndex::class)->middleware('permission:reception.access')->name('reception.index');
         Route::get('reception/queue', ReceptionQueue::class)->middleware('permission:reception.manage-queue')->name('reception.queue');
         Route::get('triage', TriageQueue::class)->middleware('permission:triage.access')->name('triage.index');

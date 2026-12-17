@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\Gender;
+use App\Enums\PayerType;
 use App\Enums\RchService;
 use App\Enums\VisitStatus;
 use App\Models\ActivityLog;
@@ -36,6 +38,7 @@ class ReceptionWorkflowService
         if (($visitData['visit_type'] ?? 'new_patient') === 'returning_patient') {
             throw ValidationException::withMessages(['visit_type' => 'Returning visit lazima ichague mgonjwa aliyesajiliwa tayari.']);
         }
+        $this->assertPayerAllowed($payerData);
         if ($existing = $this->existingRegistration($visitData)) {
             return $existing;
         }
@@ -117,10 +120,59 @@ class ReceptionWorkflowService
         });
     }
 
+    /**
+     * Billing-only fast path: no patient details at all. The patient is
+     * known only by a day-stamped number, DDMM-NNN (e.g. 1712-047), where
+     * NNN restarts at 001 each day.
+     */
+    public function registerNumberOnly(array $visitData, $actor): array
+    {
+        if (! app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility())) {
+            throw ValidationException::withMessages(['registration' => 'Usajili wa namba unapatikana kwenye mode ya kufuatilia malipo pekee tu.']);
+        }
+        if ($existing = $this->existingRegistration($visitData)) {
+            return $existing;
+        }
+
+        return DB::transaction(function () use ($visitData, $actor): array {
+            // Same facility lock as normal registration, so two desks never share a number.
+            $facility = Facility::query()->whereKey(currentFacility()?->id)->lockForUpdate()->firstOrFail();
+            $number = (int) Visit::query()
+                ->where('facility_id', $facility->id)
+                ->whereDate('registered_at', today())
+                ->max('daily_number') + 1;
+            $label = today()->format('dm').'-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT);
+
+            $result = $this->registerNewPatientAndVisit([
+                // The number is the whole name, so queues, invoices and receipts show just "1712-047".
+                'first_name' => $label,
+                'last_name' => '',
+                'gender' => Gender::Unknown->value,
+                'nationality' => 'Tanzanian',
+                'patient_status' => 'active',
+                'profile_incomplete' => true,
+            ], [
+                'payer_type' => PayerType::Cash->value,
+                'is_primary' => true,
+            ], [
+                ...$visitData,
+                'visit_type' => 'new_patient',
+                'payer_type' => PayerType::Cash->value,
+                'require_payment_before_service' => true,
+            ], [], $actor, ['number_only' => true]);
+
+            $result['visit']->forceFill(['daily_number' => $number])->save();
+            $result['daily_number'] = $label;
+
+            return $result;
+        });
+    }
+
     public function openReturningPatientVisit($patient, array $payerData, array $visitData, array $serviceIds, $actor, ?string $activeVisitOverrideReason = null): array
     {
         abort_unless($patient->facility_id === currentFacility()?->id && $actor->belongsToCurrentFacility(), 403);
         $visitData['visit_type'] = 'returning_patient';
+        $this->assertPayerAllowed($payerData);
 
         return DB::transaction(function () use ($patient, $payerData, $visitData, $serviceIds, $actor, $activeVisitOverrideReason): array {
             $patient = Patient::query()->lockForUpdate()->findOrFail($patient->id);
@@ -210,6 +262,10 @@ class ReceptionWorkflowService
 
     private function validateDuplicateReview(array $patientData, array $payerData, $actor, array $review): array
     {
+        // Number-only patients carry no identity, so name matching across days is meaningless.
+        if (($review['number_only'] ?? false) === true) {
+            return $this->duplicates->detect([]);
+        }
         $matches = $this->duplicates->detect($patientData, $payerData);
         if ($matches['status'] === 'none') {
             return $matches;
@@ -273,7 +329,7 @@ class ReceptionWorkflowService
         if (($paymentFirst || $rch) && $patientAmount > 0) {
             $status = VisitStatus::AwaitingPayment;
         } else {
-            $triage = $this->triageRouting->triageDepartment($destination);
+            $triage = $this->triageRouting->triageDepartment($destination, $visit);
             $status = $triage ? VisitStatus::AwaitingTriage : VisitStatus::AwaitingDepartment;
         }
         if ($rch && $status === VisitStatus::AwaitingPayment && ! $billing?->queue_enabled) {
@@ -310,10 +366,24 @@ class ReceptionWorkflowService
         return $visit->refresh();
     }
 
+    /**
+     * Billing-only facilities serve cash patients only; reject other payers
+     * before any pricing checks so reception sees the real reason.
+     */
+    private function assertPayerAllowed(array $payerData): void
+    {
+        if (($payerData['payer_type'] ?? PayerType::Cash->value) !== PayerType::Cash->value
+            && app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility())) {
+            throw ValidationException::withMessages(['payer_type' => 'Kituo kinatumia mode ya kufuatilia malipo pekee: wagonjwa wa cash tu wanaruhusiwa.']);
+        }
+    }
+
     private function paymentBeforeService(array $visitData, int $facilityId): bool
     {
         if (($visitData['visit_type'] ?? null) !== 'emergency') {
-            return (bool) ($visitData['require_payment_before_service'] ?? true);
+            // Billing-only facilities collect the consultation fee at reception, before the doctor.
+            return app(WorkflowModeService::class)->facilityIsBillingOnly($facilityId)
+                || (bool) ($visitData['require_payment_before_service'] ?? true);
         }
 
         $bypass = WorkflowSetting::query()->where('facility_id', $facilityId)->where('key', 'allow_emergency_override')->value('value');

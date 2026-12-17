@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Department;
 use App\Models\FacilitySetting;
+use App\Models\Visit;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -12,12 +13,25 @@ use Illuminate\Validation\ValidationException;
  */
 class TriageRoutingService
 {
+    public function __construct(private readonly WorkflowModeService $modes) {}
+
     /**
-     * RCH is governed by the facility setting `rch.triage_required`
-     * (default on); every other department by its `requires_triage` flag.
+     * Billing-only visits never pass through Triage. Otherwise RCH is
+     * governed by the facility setting `rch.triage_required` (default on)
+     * and every other department by its `requires_triage` flag.
+     *
+     * The visit's own mode snapshot wins; without a visit (e.g. a charge
+     * preview before registration) the facility's current mode applies.
      */
-    public function required(Department $destination): bool
+    public function required(Department $destination, ?Visit $visit = null): bool
     {
+        $billingOnly = $visit
+            ? $this->modes->isBillingOnly($visit)
+            : $this->modes->facilityIsBillingOnly($destination->facility_id);
+        if ($billingOnly) {
+            return false;
+        }
+
         if ($destination->code === 'RCH') {
             return $this->rchTriageRequired($destination->facility_id);
         }
@@ -44,9 +58,9 @@ class TriageRoutingService
      * without a queue. RCH cannot start an encounter without Triage while
      * `rch.triage_required` is on, so that combination is rejected instead.
      */
-    public function triageDepartment(Department $destination): ?Department
+    public function triageDepartment(Department $destination, ?Visit $visit = null): ?Department
     {
-        if (! $this->required($destination)) {
+        if (! $this->required($destination, $visit)) {
             return null;
         }
 

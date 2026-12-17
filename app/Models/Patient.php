@@ -37,5 +37,5 @@ class Patient extends Model
     public function activeVisit(): HasOne { return $this->hasOne(Visit::class)->whereNotIn('visit_status', ['completed', 'cancelled', 'discharged', 'referred'])->latestOfMany(); }
     public function fullName(): string { return collect([$this->first_name, $this->middle_name, $this->last_name])->filter()->implode(' '); }
     public function initials(): string { return str($this->first_name)->substr(0, 1)->append(str($this->last_name)->substr(0, 1))->upper()->toString(); }
-    public function ageLabel(): string { return $this->date_of_birth ? $this->date_of_birth->age.' yrs' : trim(($this->age_years ?? 0).' yrs '.($this->age_months ?? 0).' mo'); }
+    public function ageLabel(): string { if ($this->date_of_birth) { return $this->date_of_birth->age.' yrs'; } if ($this->age_years === null && $this->age_months === null) { return '-'; } return trim(($this->age_years ?? 0).' yrs '.($this->age_months ?? 0).' mo'); }
 }

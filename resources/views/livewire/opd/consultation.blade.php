@@ -283,8 +283,11 @@
 
                     <x-card>
                         <h3 class="mb-3 font-semibold">Procedure Orders</h3>
-                        <x-select-input wire:model="procedureForm.service_id"><option value="">Select procedure service</option>@foreach($procedureServices as $service)<option value="{{ $service->id }}">{{ $service->name }}</option>@endforeach</x-select-input>
-                        <x-text-input wire:model="procedureForm.procedure_name_snapshot" placeholder="Or enter procedure name" class="mt-3" />
+                        <x-service-picker :services="$procedureServices" :selected="$selectedProcedure" :search="$procedureSearch" search-model="procedureSearch" select="selectProcedure" clear="clearProcedure" error-key="procedureForm.service_id" label="" placeholder="Tafuta procedure kwa jina..." empty="Hakuna procedure inayolingana" />
+                        @unless($selectedProcedure)
+                            <x-text-input wire:model="procedureForm.procedure_name_snapshot" placeholder="Au andika jina la procedure isiyo kwenye orodha" class="mt-3" />
+                            <x-input-error :messages="$errors->get('procedureForm.procedure_name_snapshot')" class="mt-1" />
+                        @endunless
                         <x-textarea wire:model="procedureForm.instructions" rows="2" class="mt-3" placeholder="Instructions" />
                         @if($editingProcedureOrderId)
                             <div class="mt-3 flex flex-wrap gap-2"><x-primary-button type="button" wire:click="updateProcedureOrder">Update Procedure</x-primary-button><x-secondary-button type="button" wire:click="cancelProcedureEdit">Cancel</x-secondary-button></div>

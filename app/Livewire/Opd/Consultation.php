@@ -28,6 +28,7 @@ use App\Services\MedicineBillingReadinessService;
 use App\Services\OpdConsultationAvailabilityService;
 use App\Services\PrescriptionService;
 use App\Services\ProcedureOrderService;
+use App\Services\ServicePricingService;
 use App\Services\VisitClosureService;
 use App\Services\WorkflowModeService;
 use App\Support\MedicationDirections;
@@ -106,6 +107,8 @@ class Consultation extends Component
     public bool $showPerformedProcedureAmendmentModal = false;
 
     public string $medicineSearch = '';
+
+    public string $procedureSearch = '';
 
     public function mount(Visit $visit, ClinicalEncounterService $service): void
     {
@@ -428,6 +431,19 @@ class Consultation extends Component
         $this->updatedPrescriptionItemFormMedicineId($medicine->id);
         $this->medicineSearch = '';
         $this->resetErrorBag('prescriptionItemForm.medicine_id');
+    }
+
+    public function selectProcedure(int $serviceId): void
+    {
+        $service = Service::query()->forCurrentFacility()->where('service_type', 'procedure')->where('is_active', true)->findOrFail($serviceId);
+        $this->procedureForm->service_id = $service->id;
+        $this->procedureSearch = '';
+        $this->resetErrorBag(['procedureForm.service_id', 'procedureForm.procedure_name_snapshot']);
+    }
+
+    public function clearProcedure(): void
+    {
+        $this->procedureForm->service_id = null;
     }
 
     public function clearMedicine(): void
@@ -807,6 +823,29 @@ class Consultation extends Component
         Notifier::error($message);
     }
 
+    /** Show the price this visit's payer would be charged for a service. */
+    private function attachPriceLabel(Service $service): void
+    {
+        if (! $service->requires_payment) {
+            $service->setAttribute('price_label', 'Bila malipo');
+            $service->setAttribute('price_ready', true);
+
+            return;
+        }
+
+        $invoice = $this->visit->invoice;
+        $profile = $invoice?->patientPayerProfile ?? $this->visit->payerProfile;
+        $price = app(ServicePricingService::class)->getCurrentPrice(
+            $service,
+            $invoice?->payer_type ?? $this->visit->payer_type,
+            $invoice?->insurance_provider_id ?? $profile?->insurance_provider_id,
+            $invoice?->corporate_account_id ?? $profile?->corporate_account_id,
+        );
+
+        $service->setAttribute('price_label', $price ? $price->currency.' '.number_format((float) $price->amount) : 'Bei haijawekwa');
+        $service->setAttribute('price_ready', $price !== null);
+    }
+
     public function render(): View
     {
         if ($this->workflowBlocked !== null) {
@@ -874,10 +913,23 @@ class Consultation extends Component
             : null;
         $selectedMedicine?->setAttribute('billing_readiness', $readiness->inspect($selectedMedicine, $this->visit));
 
+        $procedureServices = Service::query()->forCurrentFacility()
+            ->where('service_type', 'procedure')
+            ->where('is_active', true)
+            ->when(trim($this->procedureSearch) !== '', fn ($query) => $query->where(fn ($q) => $q->where('name', 'like', '%'.trim($this->procedureSearch).'%')->orWhere('code', 'like', '%'.trim($this->procedureSearch).'%')))
+            ->orderBy('name')
+            ->limit(50)
+            ->get();
+        $selectedProcedure = $this->procedureForm->service_id
+            ? Service::query()->forCurrentFacility()->find($this->procedureForm->service_id)
+            : null;
+        collect([...$procedureServices, $selectedProcedure])->filter()->each(fn (Service $service) => $this->attachPriceLabel($service));
+
         return view('livewire.opd.consultation', [
             'labTests' => LaboratoryTest::query()->forCurrentFacility()->with(['service', 'category', 'specimenType'])->where('is_active', true)->whereHas('service', fn ($query) => $query->where('is_active', true))->orderBy('name')->get(),
             'labServices' => Service::query()->forCurrentFacility()->where('service_type', 'laboratory_test')->where('is_active', true)->get(),
-            'procedureServices' => Service::query()->forCurrentFacility()->where('service_type', 'procedure')->where('is_active', true)->get(),
+            'procedureServices' => $procedureServices,
+            'selectedProcedure' => $selectedProcedure,
             'medicines' => $medicines,
             'selectedMedicine' => $selectedMedicine,
             'facilityHasMedicines' => $medicines->isNotEmpty() || Medicine::query()->forCurrentFacility()->exists(),

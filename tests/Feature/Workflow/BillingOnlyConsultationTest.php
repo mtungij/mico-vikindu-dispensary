@@ -7,7 +7,10 @@ use App\Enums\OwnershipType;
 use App\Enums\QueueStatus;
 use App\Enums\VisitStatus;
 use App\Enums\WorkflowMode;
+use App\Livewire\Billing\Dashboard;
+use App\Livewire\Billing\Invoices\Show;
 use App\Livewire\Opd\Consultation;
+use App\Livewire\Reception\Queue;
 use App\Models\ClinicalEncounter;
 use App\Models\Department;
 use App\Models\Facility;
@@ -146,6 +149,37 @@ class BillingOnlyConsultationTest extends TestCase
         $this->assertSame(['BIL', 'OPD'], PatientQueue::query()->where('visit_id', $visit->id)->with('department')->get()->pluck('department.code')->unique()->sort()->values()->all());
     }
 
+    public function test_procedure_picker_searches_and_shows_prices(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+        $category = ServiceCategory::query()->firstOrCreate(
+            ['facility_id' => currentFacility()->id, 'code' => 'PRO'],
+            ['name' => 'Procedures', 'category_type' => 'procedure', 'is_active' => true, 'created_by' => $this->admin->id],
+        );
+        $dressing = Service::query()->create(['facility_id' => currentFacility()->id, 'service_category_id' => $category->id, 'name' => 'Dressing - Minor', 'code' => 'DRESS', 'service_type' => 'procedure', 'requires_payment' => true, 'is_active' => true, 'created_by' => $this->admin->id]);
+        ServicePrice::query()->create(['facility_id' => currentFacility()->id, 'service_id' => $dressing->id, 'payer_type' => 'cash', 'amount' => 3000, 'currency' => 'TZS', 'is_active' => true, 'created_by' => $this->admin->id]);
+        Service::query()->create(['facility_id' => currentFacility()->id, 'service_category_id' => $category->id, 'name' => 'Circumcision', 'code' => 'CIRC', 'service_type' => 'procedure', 'requires_payment' => true, 'is_active' => true, 'created_by' => $this->admin->id]);
+
+        $component = Livewire::test(Consultation::class, ['visit' => $visit])
+            ->set('activeTab', 'orders')
+            ->assertSee('Dressing - Minor')
+            ->assertSee('TZS 3,000')
+            ->assertSee('Bei haijawekwa')
+            ->set('procedureSearch', 'dress')
+            ->assertSee('Dressing - Minor')
+            ->assertDontSee('Circumcision')
+            ->call('selectProcedure', $dressing->id)
+            ->assertSet('procedureForm.service_id', $dressing->id)
+            ->assertSet('procedureSearch', '')
+            ->assertSee('Badilisha')
+            ->call('addProcedure')
+            ->assertHasNoErrors();
+
+        $this->assertSame($dressing->id, $visit->refresh()->activeClinicalEncounter->procedureOrders()->sole()->service_id);
+        $component->call('selectProcedure', $dressing->id)->call('clearProcedure')->assertSet('procedureForm.service_id', null);
+    }
+
     public function test_billing_only_consultation_defaults_to_discharged_home(): void
     {
         $this->billingOnly();
@@ -189,7 +223,7 @@ class BillingOnlyConsultationTest extends TestCase
             ->assertDontSeeText('Famasi')
             ->assertSeeText('Remaining balance');
 
-        \Livewire\Livewire::test(\App\Livewire\Billing\Invoices\Show::class, ['invoice' => $invoice])
+        Livewire::test(Show::class, ['invoice' => $invoice])
             ->assertDontSee('Print risiti')
             ->assertSee($receipt->receipt_number)
             ->set('receiptToPrintId', $receipt->id)
@@ -208,7 +242,7 @@ class BillingOnlyConsultationTest extends TestCase
         $labCharge = $visit->laboratoryOrders()->sole()->items()->sole()->invoiceItem;
         $this->pay($invoice, 1000, [$labCharge->id => '1000.00']);
 
-        $dashboard = \Livewire\Livewire::test(\App\Livewire\Billing\Dashboard::class)
+        $dashboard = Livewire::test(Dashboard::class)
             ->assertOk()
             ->assertSee('Fedha iliyokusanywa')
             ->assertSee('TSh 1,000')
@@ -233,8 +267,8 @@ class BillingOnlyConsultationTest extends TestCase
             ->assertSee('Cashier sessions zilizo wazi')
             ->call('resetFilters')->assertSet('period', 'today');
 
-        \Livewire\Livewire::withQueryParams(['period' => 'nonsense', 'category' => 'x', 'method' => 'abc', 'focus' => 'evil'])
-            ->test(\App\Livewire\Billing\Dashboard::class)
+        Livewire::withQueryParams(['period' => 'nonsense', 'category' => 'x', 'method' => 'abc', 'focus' => 'evil'])
+            ->test(Dashboard::class)
             ->assertSet('period', 'today')->assertSet('category', '')->assertSet('methodId', '')->assertSet('focus', 'collected');
     }
 
@@ -245,7 +279,7 @@ class BillingOnlyConsultationTest extends TestCase
         $otherFacility = Facility::query()->create(['name' => 'Other', 'code' => 'OTH', 'facility_type' => 'dispensary', 'ownership_type' => 'private', 'phone_primary' => '+255700000001', 'region' => 'Dar', 'district' => 'Ilala', 'ward' => 'Kariakoo', 'physical_address' => 'x', 'created_by' => $this->admin->id, 'updated_by' => $this->admin->id]);
         $foreign = PatientQueue::query()->create([...$queue->only(['visit_id', 'patient_id', 'department_id', 'queue_date', 'priority', 'position', 'checked_in_at', 'created_by']), 'facility_id' => $otherFacility->id, 'queue_number' => 'X-1', 'queue_status' => QueueStatus::Waiting]);
 
-        $screen = \Livewire\Livewire::test(\App\Livewire\Reception\Queue::class)
+        $screen = Livewire::test(Queue::class)
             ->assertOk()
             ->assertSee('Wanasubiri')
             ->assertSee($queue->queue_number)
@@ -278,7 +312,7 @@ class BillingOnlyConsultationTest extends TestCase
         $visit = $this->opdVisit();
         $visit->update(['visit_status' => VisitStatus::AwaitingDepartment]);
 
-        $screen = \Livewire\Livewire::test(\App\Livewire\Opd\Queue::class)
+        $screen = Livewire::test(\App\Livewire\Opd\Queue::class)
             ->assertOk()
             ->assertSee('Wanasubiri daktari')
             ->assertSee('1812-001')

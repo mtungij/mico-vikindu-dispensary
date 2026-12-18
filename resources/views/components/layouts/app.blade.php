@@ -142,9 +142,8 @@
             if (stored === 'dark' || (!stored && prefersDark)) document.documentElement.classList.add('dark');
         })();
     </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    {{-- Poppins is bundled by Vite and served locally, so pages render without internet. --}}
+    {{ \Illuminate\Support\Facades\Vite::fonts() }}
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles
 </head>

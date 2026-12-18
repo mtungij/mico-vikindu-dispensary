@@ -3,6 +3,7 @@
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
+use App\Http\Controllers\Billing\CollectionReportExportController as BillingCollectionReportExportController;
 use App\Http\Controllers\Billing\BillingInvoicePrintController;
 use App\Http\Controllers\Reception\VisitTicketPrintController;
 use App\Http\Controllers\Billing\CashierSessionPrintController;
@@ -53,6 +54,7 @@ use App\Livewire\Appointments\Index as AppointmentIndex;
 use App\Livewire\Billing\Cashier\Dashboard as CashierDashboard;
 use App\Livewire\Billing\Cashier\Sessions as CashierSessions;
 use App\Livewire\Billing\Cashier\SessionShow as CashierSessionShow;
+use App\Livewire\Billing\CollectionReport as BillingCollectionReport;
 use App\Livewire\Billing\Dashboard as BillingDashboard;
 use App\Livewire\Billing\Invoices\Index as BillingInvoicesIndex;
 use App\Livewire\Billing\Invoices\Show as BillingInvoiceShow;
@@ -344,6 +346,8 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
         Route::get('rch/settings/report-settings', RchSettingsReportSettings::class)->middleware('permission:rch.manage-settings')->name('rch.settings.report-settings');
         Route::get('billing', BillingQueue::class)->middleware('permission:billing.view-queue')->name('billing.index');
         Route::get('billing/dashboard', BillingDashboard::class)->middleware('permission:billing.view-dashboard')->name('billing.dashboard');
+        Route::get('billing/dashboard/report', BillingCollectionReport::class)->middleware('permission:billing.view-dashboard')->name('billing.dashboard.report');
+        Route::get('billing/dashboard/report/export/{format}', BillingCollectionReportExportController::class)->middleware('permission:billing.view-dashboard')->whereIn('format', ['csv', 'pdf'])->name('billing.dashboard.report.export');
         Route::get('billing/invoices', BillingInvoicesIndex::class)->middleware('permission:billing.view-invoice')->name('billing.invoices.index');
         Route::get('billing/invoices/{invoice}', BillingInvoiceShow::class)->middleware('permission:billing.view-invoice')->name('billing.invoices.show');
         Route::get('billing/invoices/{invoice}/print', BillingInvoicePrintController::class)->middleware('permission:billing.print-invoice')->name('billing.invoices.print');

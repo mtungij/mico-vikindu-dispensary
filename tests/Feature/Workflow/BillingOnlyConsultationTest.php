@@ -7,6 +7,7 @@ use App\Enums\OwnershipType;
 use App\Enums\QueueStatus;
 use App\Enums\VisitStatus;
 use App\Enums\WorkflowMode;
+use App\Livewire\Billing\CollectionReport;
 use App\Livewire\Billing\Dashboard;
 use App\Livewire\Billing\Invoices\Show;
 use App\Livewire\Opd\Consultation;
@@ -295,6 +296,76 @@ class BillingOnlyConsultationTest extends TestCase
         Livewire::withQueryParams(['period' => 'nonsense', 'category' => 'x', 'method' => 'abc', 'focus' => 'evil'])
             ->test(Dashboard::class)
             ->assertSet('period', 'today')->assertSet('category', '')->assertSet('methodId', '')->assertSet('focus', 'collected');
+    }
+
+    public function test_dashboard_opens_a_filtered_collection_report_that_can_be_downloaded(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $this->pay($invoice, (int) $invoice->refresh()->balance_amount);
+
+        Livewire::test(Dashboard::class)
+            ->assertSee('Fungua ripoti')
+            ->assertSee(route('billing.dashboard.report', ['category' => 'laboratory_test']), false);
+
+        // Today's laboratory report: only lab lines, with totals.
+        Livewire::withQueryParams(['category' => 'laboratory_test'])
+            ->test(CollectionReport::class)
+            ->assertOk()
+            ->assertSee('Ripoti ya Vipimo vya maabara · Leo')
+            ->assertSee('Malaria RDT')
+            ->assertDontSee('Amoxicillin')
+            ->assertSee('TSh 1,000')
+            ->assertSee('1812-001')
+            ->set('category', 'medicine')
+            ->assertSee('Ripoti ya Dawa')
+            ->assertSee('Amoxicillin')
+            ->assertDontSee('Malaria RDT')
+            ->set('period', 'custom')->set('from', '2020-01-01')->set('to', '2020-01-31')
+            ->assertSee('Hakuna malipo kwa vigezo hivi.');
+
+        // Search, cashier, summary-only view and picking a date (switches to a custom range).
+        Livewire::withQueryParams([])->test(CollectionReport::class)
+            ->assertSet('from', today()->toDateString())
+            ->set('search', 'amoxi')
+            ->assertSee('Amoxicillin')->assertDontSee('Malaria RDT')
+            ->set('search', '')
+            ->set('cashier', (string) $this->admin->id)
+            ->assertSee('Malaria RDT')
+            ->set('cashier', '999999')
+            ->assertSee('Hakuna malipo kwa vigezo hivi.')
+            ->set('cashier', '')
+            ->set('view', 'summary')
+            ->assertSee('Muhtasari kwa huduma')
+            ->assertDontSee('Malipo yote (')
+            ->set('from', '2020-01-01')
+            ->assertSet('period', 'custom')
+            ->call('setPeriod', 'today')
+            ->assertSet('period', 'today')
+            ->assertSee('Pakua PDF')->assertSee('Pakua Excel')->assertSee('inline=1', false);
+
+        Livewire::withQueryParams(['category' => 'nonsense', 'period' => 'evil', 'method' => 'x'])
+            ->test(CollectionReport::class)
+            ->assertSet('category', '')->assertSet('period', 'today')->assertSet('methodId', '');
+
+        $csv = $this->get(route('billing.dashboard.report.export', ['format' => 'csv', 'category' => 'laboratory_test']));
+        $csv->assertOk()->assertHeader('Content-Type', 'text/csv; charset=UTF-8');
+        $this->assertStringContainsString('ripoti-vipimo-vya-maabara-', $csv->headers->get('Content-Disposition'));
+        $content = $csv->getContent();
+        $this->assertStringContainsString('"Malaria RDT"', $content);
+        $this->assertStringNotContainsString('Amoxicillin', $content);
+        $this->assertStringContainsString('"Jumla","","","","","","","","","1000.00"', $content);
+
+        $pdf = $this->get(route('billing.dashboard.report.export', ['format' => 'pdf']));
+        $pdf->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF', $pdf->getContent());
+
+        $this->get(route('billing.dashboard.report.export', ['format' => 'pdf', 'inline' => 1]))
+            ->assertOk()->assertHeader('Content-Disposition', 'inline; filename="ripoti-makusanyo-'.today()->format('Ymd').'.pdf"');
+
+        $this->get('/billing/dashboard/report/export/xlsx')->assertNotFound();
     }
 
     public function test_reception_queue_filters_by_status_and_department_and_moves_patients(): void

@@ -1,4 +1,4 @@
-@props(['title' => 'Dashibodi', 'description' => null, 'actions' => null])
+@props(['title' => 'Dashibodi', 'description' => null, 'actions' => null, 'pageHeader' => true])
 @php
     $currentFacility = app(\App\Services\FacilityContext::class)->current();
     $displayFacilityName = $currentFacility?->name ?? 'Professional Dispensary';
@@ -245,9 +245,11 @@
                 </div>
             </header>
             <main class="px-4 py-6 sm:px-6">
-                <x-page-header :title="$title" :description="$description">
-                    {{ $actions ?? '' }}
-                </x-page-header>
+                @if ($pageHeader)
+                    <x-page-header :title="$title" :description="$description">
+                        {{ $actions ?? '' }}
+                    </x-page-header>
+                @endif
                 {{ $slot }}
             </main>
         </div>

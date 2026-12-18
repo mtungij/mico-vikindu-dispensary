@@ -10,53 +10,48 @@
 @endphp
 
 <div class="space-y-5">
+    <x-billing.report-header title="Billing Dashboard" :query="$reportQuery"
+        subtitle="Muhtasari wa malipo, madeni na cashier sessions kwa kipindi ulichochagua.">
+        <a href="{{ route('billing.dashboard.report', $reportQuery) }}" wire:navigate
+            class="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800">
+            <x-lucide-file-chart-column class="h-4 w-4" /> Fungua ripoti
+        </a>
+    </x-billing.report-header>
+
     {{-- Filters --}}
-    <x-card>
-        <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div class="min-w-0">
-                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Kipindi</p>
-                <div class="mt-2 flex flex-wrap gap-2">
-                    @foreach(\App\Livewire\Billing\Dashboard::PERIODS as $value => $label)
-                        <button type="button" wire:click="$set('period', '{{ $value }}')"
-                            @class(['rounded-full border px-3 py-1.5 text-sm font-medium transition',
-                                'border-primary bg-primary text-white' => $period === $value,
-                                'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800' => $period !== $value])>{{ $label }}</button>
-                    @endforeach
-                </div>
-                @if($period === 'custom')
-                    <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                        <label class="flex items-center gap-2">Kuanzia <x-text-input type="date" wire:model.live="from" class="w-auto" /></label>
-                        <label class="flex items-center gap-2">Hadi <x-text-input type="date" wire:model.live="to" class="w-auto" /></label>
-                    </div>
-                @endif
+    @php
+        $field = 'h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+    @endphp
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-card-dark">
+        <div class="flex flex-wrap items-center gap-2">
+            <select wire:model.live="category" aria-label="Aina ya huduma" class="{{ $field }} w-48">
+                <option value="">Huduma zote</option>
+                @foreach($categoryLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+            </select>
+            <select wire:model.live="methodId" aria-label="Njia ya malipo" class="{{ $field }} w-44">
+                <option value="">Njia zote za malipo</option>
+                @foreach($methods as $method)<option value="{{ $method->id }}">{{ $method->name }}</option>@endforeach
+            </select>
+            <input type="date" wire:model.live="from" aria-label="Kuanzia" class="{{ $field }} w-40">
+            <input type="date" wire:model.live="to" aria-label="Hadi" class="{{ $field }} w-40">
+            <div class="flex flex-wrap gap-1.5">
+                @foreach(['today' => 'Leo', 'yesterday' => 'Jana', 'week' => 'Wiki hii', 'month' => 'Mwezi huu'] as $value => $label)
+                    <button type="button" wire:click="setPeriod('{{ $value }}')" @class(['rounded-lg px-3 py-2 text-xs font-semibold transition',
+                        'bg-primary text-white' => $period === $value,
+                        'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300' => $period !== $value])>{{ $label }}</button>
+                @endforeach
             </div>
-            <div class="flex flex-wrap items-end gap-3">
-                <label class="block text-sm">
-                    <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Aina ya huduma</span>
-                    <x-select-input wire:model.live="category" class="mt-1 w-52">
-                        <option value="">Zote</option>
-                        @foreach($categoryLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
-                    </x-select-input>
-                </label>
-                <label class="block text-sm">
-                    <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Njia ya malipo</span>
-                    <x-select-input wire:model.live="methodId" class="mt-1 w-44">
-                        <option value="">Zote</option>
-                        @foreach($methods as $method)<option value="{{ $method->id }}">{{ $method->name }}</option>@endforeach
-                    </x-select-input>
-                </label>
-                @if($period !== 'today' || $category !== '' || $methodId !== '')
-                    <button type="button" wire:click="resetFilters" class="rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Futa filters</button>
-                @endif
-            </div>
+            @if($period !== 'today' || $category !== '' || $methodId !== '')
+                <button type="button" wire:click="resetFilters" class="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Futa filters</button>
+            @endif
+            <span wire:loading.delay.long class="text-sm text-primary">Inapakia…</span>
         </div>
         <p class="mt-3 text-sm text-slate-500">
             Inaonyesha: <span class="font-semibold text-slate-700 dark:text-slate-200">{{ $periodText }}</span>
             @if($category !== '') · <span class="font-semibold text-slate-700 dark:text-slate-200">{{ $categoryLabels[$category] }}</span>@endif
             @if($methodId !== '') · <span class="font-semibold text-slate-700 dark:text-slate-200">{{ $methods->firstWhere('id', (int) $methodId)?->name }}</span>@endif
-            <span wire:loading.delay.long class="ml-2 text-primary">Inapakia…</span>
         </p>
-    </x-card>
+    </div>
 
     {{-- Headline cards: click to open the list below --}}
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -80,18 +75,18 @@
     <x-card>
         <div class="mb-3 flex items-baseline justify-between gap-3">
             <h3 class="font-semibold">Makusanyo kwa aina ya huduma</h3>
-            <p class="text-xs text-slate-500">Bonyeza aina kuchuja dashboard nzima</p>
+            <p class="text-xs text-slate-500">Bonyeza aina kufungua ripoti yake</p>
         </div>
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             @foreach($categories as $type => $row)
-                <button type="button" wire:click="setCategory('{{ $type }}')"
-                    @class(['rounded-md border p-3 text-left transition hover:border-primary/50',
+                <a href="{{ route('billing.dashboard.report', ['category' => $type] + $reportQuery) }}" wire:navigate
+                    @class(['group rounded-md border p-3 text-left transition hover:border-primary/50 hover:bg-primary/5',
                         'border-primary bg-primary/5' => $category === $type,
                         'border-slate-200 dark:border-slate-700' => $category !== $type])>
                     <p class="text-sm font-medium text-slate-600 dark:text-slate-300">{{ $row['label'] }}</p>
                     <p class="mt-1 text-lg font-bold tabular-nums">TSh {{ number_format($row['amount']) }}</p>
-                    <p class="text-xs text-slate-500">{{ $row['payments'] }} malipo</p>
-                </button>
+                    <p class="flex items-center justify-between text-xs text-slate-500">{{ $row['payments'] }} malipo <span class="font-semibold text-primary opacity-0 transition group-hover:opacity-100">Ripoti →</span></p>
+                </a>
             @endforeach
         </div>
     </x-card>

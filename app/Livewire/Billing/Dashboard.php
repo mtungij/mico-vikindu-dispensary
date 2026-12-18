@@ -5,8 +5,8 @@ namespace App\Livewire\Billing;
 use App\Models\CashierSession;
 use App\Models\InvoiceItem;
 use App\Models\Payment;
-use App\Models\PaymentAllocation;
 use App\Models\PaymentMethod;
+use App\Services\BillingCollectionReport;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -18,27 +18,9 @@ use Livewire\Component;
 class Dashboard extends Component
 {
     /** Invoice item types, in display order, with Swahili labels. */
-    public const CATEGORIES = [
-        'consultation' => 'Consultation',
-        'laboratory_test' => 'Vipimo vya maabara',
-        'medicine' => 'Dawa',
-        'procedure' => 'Procedure',
-        'registration' => 'Usajili',
-        'dental_service' => 'Meno (Dental)',
-        'rch_service' => 'RCH',
-        'bed_rest' => 'Bed rest / Observation',
-        'nursing_service' => 'Huduma za uuguzi',
-        'administrative_service' => 'Huduma za utawala',
-        'other' => 'Nyingine',
-    ];
+    public const CATEGORIES = BillingCollectionReport::CATEGORIES;
 
-    public const PERIODS = [
-        'today' => 'Leo',
-        'yesterday' => 'Jana',
-        'week' => 'Wiki hii',
-        'month' => 'Mwezi huu',
-        'custom' => 'Chagua tarehe',
-    ];
+    public const PERIODS = BillingCollectionReport::PERIODS;
 
     public const FOCUSES = ['collected', 'outstanding', 'partial', 'sessions'];
 
@@ -70,8 +52,19 @@ class Dashboard extends Component
         $this->normalizeFilters();
     }
 
-    public function updated(): void
+    public function updated(string $property): void
     {
+        // Picking a date means a custom range, whatever quick period was set.
+        if (in_array($property, ['from', 'to'], true)) {
+            $this->period = 'custom';
+        }
+        $this->normalizeFilters();
+    }
+
+    public function setPeriod(string $period): void
+    {
+        $this->period = $period;
+        $this->from = $this->to = null;
         $this->normalizeFilters();
     }
 
@@ -89,21 +82,19 @@ class Dashboard extends Component
     public function resetFilters(): void
     {
         $this->reset(['period', 'from', 'to', 'category', 'methodId']);
+        $this->normalizeFilters();
     }
 
     /** @return array{0: Carbon, 1: Carbon} */
     public function range(): array
     {
-        return match ($this->period) {
-            'yesterday' => [today()->subDay()->startOfDay(), today()->subDay()->endOfDay()],
-            'week' => [today()->startOfWeek(), today()->endOfDay()],
-            'month' => [today()->startOfMonth(), today()->endOfDay()],
-            'custom' => [
-                Carbon::parse($this->from ?: today())->startOfDay(),
-                Carbon::parse($this->to ?: $this->from ?: today())->endOfDay(),
-            ],
-            default => [today()->startOfDay(), today()->endOfDay()],
-        };
+        return BillingCollectionReport::range($this->filters());
+    }
+
+    /** @return array{period: string, from: ?string, to: ?string, category: string, method: string} */
+    public function filters(): array
+    {
+        return BillingCollectionReport::normalize(['period' => $this->period, 'from' => $this->from, 'to' => $this->to, 'category' => $this->category, 'method' => $this->methodId]);
     }
 
     public function render(): View
@@ -170,9 +161,11 @@ class Dashboard extends Component
             'details' => $this->details(),
             'canOpenInvoices' => (bool) $user?->can('billing.view-queue') || (bool) $user?->can('billing.receive-payment'),
             'reportsUrl' => $user?->can('billing.reports.view') ? route('reports.billing.payments') : null,
+            'reportQuery' => BillingCollectionReport::query($this->filters()),
         ])->layout('components.layouts.app', [
             'title' => 'Billing Dashboard',
             'description' => 'Muhtasari wa malipo, madeni na cashier sessions.',
+            'pageHeader' => false,
         ]);
     }
 
@@ -217,19 +210,7 @@ class Dashboard extends Component
 
     private function allocations(bool $withCategory = true): Builder
     {
-        [$start, $end] = $this->range();
-
-        return PaymentAllocation::query()
-            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
-            ->join('invoice_items', 'invoice_items.id', '=', 'payment_allocations.invoice_item_id')
-            ->where('payments.facility_id', currentFacility()?->id)
-            ->where('payments.status', 'confirmed')
-            ->whereNull('payments.reversed_at')
-            ->whereNull('payments.deleted_at')
-            ->whereNull('payment_allocations.reversed_at')
-            ->whereBetween('payments.payment_date', [$start, $end])
-            ->when($withCategory && $this->category !== '', fn ($query) => $query->where('invoice_items.item_type', $this->category))
-            ->when($this->methodId !== '', fn ($query) => $query->where('payments.payment_method_id', (int) $this->methodId));
+        return BillingCollectionReport::allocations($this->filters(), $withCategory);
     }
 
     private function unpaidItems(): Builder
@@ -261,6 +242,11 @@ class Dashboard extends Component
             if ($this->to < $this->from) {
                 [$this->from, $this->to] = [$this->to, $this->from];
             }
+        } else {
+            // Show the quick period's dates in the date inputs.
+            [$start, $end] = $this->range();
+            $this->from = $start->toDateString();
+            $this->to = $end->toDateString();
         }
     }
 }

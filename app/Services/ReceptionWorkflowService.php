@@ -125,8 +125,16 @@ class ReceptionWorkflowService
      * known only by a day-stamped number, DDMM-NNN (e.g. 1712-047), where
      * NNN restarts at 001 each day.
      */
-    public function registerNumberOnly(array $visitData, $actor): array
+    /**
+     * Billing-only quick registration. With a name the patient is recorded under
+     * that name only; without one the daily number ("1712-047") becomes the name.
+     */
+    public function registerNumberOnly(array $visitData, $actor, ?string $patientName = null): array
     {
+        $patientName = trim(preg_replace('/\s+/u', ' ', (string) $patientName));
+        if ($patientName !== '' && (mb_strlen($patientName) < 2 || mb_strlen($patientName) > 120)) {
+            throw ValidationException::withMessages(['quickName' => 'Jina la mgonjwa liwe na herufi 2 hadi 120.']);
+        }
         if (! app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility())) {
             throw ValidationException::withMessages(['registration' => 'Usajili wa namba unapatikana kwenye mode ya kufuatilia malipo pekee tu.']);
         }
@@ -134,7 +142,7 @@ class ReceptionWorkflowService
             return $existing;
         }
 
-        return DB::transaction(function () use ($visitData, $actor): array {
+        return DB::transaction(function () use ($visitData, $actor, $patientName): array {
             // Same facility lock as normal registration, so two desks never share a number.
             $facility = Facility::query()->whereKey(currentFacility()?->id)->lockForUpdate()->firstOrFail();
             $number = (int) Visit::query()
@@ -143,10 +151,11 @@ class ReceptionWorkflowService
                 ->max('daily_number') + 1;
             $label = today()->format('dm').'-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT);
 
+            // Without a name the number is the whole name, so queues, invoices and receipts show just "1712-047".
+            [$firstName, $lastName] = $patientName !== '' ? array_pad(explode(' ', $patientName, 2), 2, '') : [$label, ''];
             $result = $this->registerNewPatientAndVisit([
-                // The number is the whole name, so queues, invoices and receipts show just "1712-047".
-                'first_name' => $label,
-                'last_name' => '',
+                'first_name' => $firstName,
+                'last_name' => $lastName,
                 'gender' => Gender::Unknown->value,
                 'nationality' => 'Tanzanian',
                 'patient_status' => 'active',

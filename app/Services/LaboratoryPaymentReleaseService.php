@@ -20,6 +20,11 @@ class LaboratoryPaymentReleaseService
 
     public function releaseForInvoice(Invoice $invoice, User $actor): void
     {
+        // Billing-only visits settle paid tests instead of queuing them at the laboratory.
+        if (app(BillingOnlySettlementService::class)->appliesToInvoice($invoice)) {
+            return;
+        }
+
         DB::transaction(function () use ($invoice, $actor): void {
             if ($invoice->visit_id !== null) {
                 Visit::query()->where('facility_id', $invoice->facility_id)->lockForUpdate()->findOrFail($invoice->visit_id);

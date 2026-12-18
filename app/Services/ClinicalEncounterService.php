@@ -272,7 +272,16 @@ class ClinicalEncounterService
                 ]);
             }
 
-            $this->validateClinicalContentForFinalization($encounter, $data);
+            // Billing-only: orders are charges only, so no laboratory, pharmacy or procedure queue is needed
+            // and laboratory results are never recorded. A missing outcome defaults to discharged home.
+            if (app(BillingOnlySettlementService::class)->applies($visit)
+                && (! $encounter->outcome || $encounter->outcome === ClinicalOutcome::Ongoing)) {
+                $encounter->update(['outcome' => ClinicalOutcome::DischargedHome, 'updated_by' => $actor->id]);
+                $encounter->refresh();
+            }
+            $billingOnly = app(BillingOnlySettlementService::class)->applies($visit)
+                && ! in_array($encounter->outcome, [ClinicalOutcome::Referred, ClinicalOutcome::AdmittedBedRest, ClinicalOutcome::Observation], true);
+            $this->validateClinicalContentForFinalization($encounter, $data, allowPendingLaboratory: $billingOnly);
             $this->validateClinicalContentFacility($encounter);
             $this->validateOutcomeConsistency($encounter);
             $this->ensureFollowUpAppointment($encounter, $data, $actor);
@@ -294,7 +303,7 @@ class ClinicalEncounterService
                 });
 
             $encounter->load('visit.invoice');
-            $destinations = $this->resolveRequiredDestinations($encounter);
+            $destinations = $billingOnly ? [] : $this->resolveRequiredDestinations($encounter);
             $next = $this->determineNextVisitStatus($encounter);
             $encounter->update([
                 'status' => $encounter->outcome === ClinicalOutcome::Referred ? ClinicalEncounterStatus::Referred : ClinicalEncounterStatus::Completed,
@@ -337,10 +346,14 @@ class ClinicalEncounterService
                     ]));
             }
 
-            $this->createDownstreamQueues($encounter, $destinations, $actor);
+            if ($billingOnly) {
+                app(BillingOnlySettlementService::class)->routeAfterConsultation($encounter, $actor);
+            } else {
+                $this->createDownstreamQueues($encounter, $destinations, $actor);
+            }
             if ($next === VisitStatus::Referred) {
                 $this->workflow->updateVisitStatus($encounter->visit, VisitStatus::Referred, $actor);
-            } else {
+            } elseif (! $billingOnly) {
                 $this->visitClosure->evaluate($encounter->visit, $actor);
             }
 
@@ -368,6 +381,9 @@ class ClinicalEncounterService
             $this->ensureOpenForFinalization($encounter);
             if (! in_array($encounter->status, [ClinicalEncounterStatus::InProgress], true)) {
                 throw ValidationException::withMessages(['encounter' => 'Only an active consultation can be paused.']);
+            }
+            if (app(BillingOnlySettlementService::class)->applies($visit)) {
+                throw ValidationException::withMessages(['encounter' => 'Kituo kinafuatilia malipo tu: kamilisha consultation ili mgonjwa aende kwa cashier.']);
             }
             $encounter->update([...$this->draftFields($data), 'updated_by' => $actor->id]);
             $encounter->refresh();

@@ -66,7 +66,9 @@ class LaboratoryOrderService
             $this->addItems($order, $invoice, $services, $actor);
             $invoice = $this->invoiceStatuses->recalculate($invoice);
             app(LaboratoryPaymentReleaseService::class)->releaseForInvoice($invoice, $actor);
-            if ((float) $invoice->balance_amount <= 0) {
+            if (app(BillingOnlySettlementService::class)->applies($order->visit)) {
+                // Billing-only: the test is just a charge; the patient pays at the cashier after the consultation.
+            } elseif ((float) $invoice->balance_amount <= 0) {
                 $this->activateLaboratoryQueue($order, $actor);
             } else {
                 $billing = Department::query()

@@ -1,0 +1,398 @@
+<?php
+
+namespace Tests\Feature\Workflow;
+
+use App\Enums\FacilityType;
+use App\Enums\OwnershipType;
+use App\Enums\QueueStatus;
+use App\Enums\VisitStatus;
+use App\Enums\WorkflowMode;
+use App\Livewire\Opd\Consultation;
+use App\Models\ClinicalEncounter;
+use App\Models\Department;
+use App\Models\Facility;
+use App\Models\Invoice;
+use App\Models\MedicineUnit;
+use App\Models\Patient;
+use App\Models\PatientQueue;
+use App\Models\PaymentMethod;
+use App\Models\Permission;
+use App\Models\Service;
+use App\Models\ServiceCategory;
+use App\Models\ServicePrice;
+use App\Models\User;
+use App\Models\Visit;
+use App\Services\ClinicalEncounterService;
+use App\Services\MedicineCatalogService;
+use App\Services\PaymentConfirmationService;
+use App\Services\WorkflowModeService;
+use Database\Seeders\DepartmentSeeder;
+use Database\Seeders\MinimalIcd10Seeder;
+use Database\Seeders\PermissionSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use Database\Seeders\RoleSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class BillingOnlyConsultationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->admin = User::factory()->superAdmin()->create();
+        Facility::query()->create([
+            'name' => 'James Medical Dispensary', 'code' => 'JMD', 'facility_type' => FacilityType::Dispensary,
+            'ownership_type' => OwnershipType::Private, 'phone_primary' => '+255700000000', 'region' => 'Dar es Salaam',
+            'district' => 'Kinondoni', 'ward' => 'Kijitonyama', 'physical_address' => 'Kijitonyama',
+            'setup_completed_at' => now(), 'created_by' => $this->admin->id, 'updated_by' => $this->admin->id,
+        ]);
+        $this->seed([PermissionSeeder::class, DepartmentSeeder::class, MinimalIcd10Seeder::class, RoleSeeder::class, RolePermissionSeeder::class]);
+        foreach (Permission::query()->pluck('name') as $permission) {
+            $this->admin->givePermissionTo($permission);
+        }
+        Department::query()->whereIn('code', ['OPD', 'BIL', 'LAB', 'PHA'])->update(['queue_enabled' => true, 'is_active' => true]);
+        $this->actingAs($this->admin);
+    }
+
+    public function test_doctor_orders_go_to_the_cashier_and_payment_settles_them_without_lab_or_pharmacy(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->visit_status);
+        $this->assertSame('BIL', $visit->currentDepartment->code);
+        $this->assertSame('BIL', $visit->currentQueue->department->code);
+        $this->assertNoQueueAt($visit, ['LAB', 'PHA']);
+        $invoice = $visit->invoice()->sole();
+        $this->assertSame('1825.00', $invoice->balance_amount);
+
+        $this->pay($invoice, 1825);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::Completed, $visit->visit_status);
+        $this->assertNoQueueAt($visit, ['LAB', 'PHA']);
+        $order = $visit->laboratoryOrders()->sole();
+        $this->assertSame('completed', $order->status->value);
+        $this->assertSame(['completed'], $order->items()->pluck('status')->unique()->values()->all());
+        $this->assertSame('dispensed', $encounter->prescriptions()->sole()->status->value);
+        $this->assertDatabaseCount('dispensings', 0);
+        $this->assertDatabaseHas('activity_logs', ['event' => 'billing_only_work_settled', 'subject_id' => $visit->id]);
+    }
+
+    public function test_partly_paid_bill_settles_only_what_was_paid_and_keeps_the_visit_at_the_cashier(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $labCharge = $visit->laboratoryOrders()->sole()->items()->sole()->invoiceItem;
+
+        // The patient pays for the test only and declines the medicine.
+        $this->pay($invoice, 1000, [$labCharge->id => '1000.00']);
+
+        $visit->refresh();
+        $this->assertSame('completed', $visit->laboratoryOrders()->sole()->status->value);
+        $this->assertNotSame('dispensed', $encounter->prescriptions()->sole()->status->value);
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->visit_status);
+        $this->assertSame('825.00', $invoice->refresh()->balance_amount);
+        $this->assertNoQueueAt($visit, ['LAB', 'PHA']);
+    }
+
+    public function test_consultation_with_nothing_to_pay_closes_the_visit_immediately(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+        $encounter = app(ClinicalEncounterService::class)->startEncounter($visit, $this->admin);
+        $this->prepareForCompletion($encounter);
+
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
+        $this->assertNoQueueAt($visit, ['BIL', 'LAB', 'PHA']);
+    }
+
+    public function test_paid_procedure_is_settled_without_a_procedure_queue(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+        $clinical = app(ClinicalEncounterService::class);
+        $encounter = $clinical->startEncounter($visit, $this->admin);
+        $category = ServiceCategory::query()->firstOrCreate(
+            ['facility_id' => currentFacility()->id, 'code' => 'PRO'],
+            ['name' => 'Procedures', 'category_type' => 'procedure', 'is_active' => true, 'created_by' => $this->admin->id],
+        );
+        $service = Service::query()->create(['facility_id' => currentFacility()->id, 'service_category_id' => $category->id, 'name' => 'Wound dressing', 'code' => 'DRESS', 'service_type' => 'procedure', 'requires_payment' => true, 'is_active' => true, 'created_by' => $this->admin->id]);
+        ServicePrice::query()->create(['facility_id' => currentFacility()->id, 'service_id' => $service->id, 'payer_type' => 'cash', 'amount' => 3000, 'currency' => 'TZS', 'is_active' => true, 'created_by' => $this->admin->id]);
+        $clinical->addProcedureOrder($encounter->refresh(), ['service_id' => $service->id], $this->admin);
+        $this->prepareForCompletion($encounter);
+
+        $clinical->completeEncounter($encounter->refresh(), $this->admin);
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->refresh()->visit_status);
+        $this->assertSame('3000.00', $visit->invoice()->sole()->balance_amount);
+
+        $this->pay($visit->invoice()->sole(), 3000);
+
+        $this->assertSame('completed', $encounter->procedureOrders()->sole()->status->value);
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
+        $this->assertSame(['BIL', 'OPD'], PatientQueue::query()->where('visit_id', $visit->id)->with('department')->get()->pluck('department.code')->unique()->sort()->values()->all());
+    }
+
+    public function test_billing_only_consultation_defaults_to_discharged_home(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+
+        Livewire::test(Consultation::class, ['visit' => $visit])
+            ->assertSet('form.outcome', 'discharged_home');
+
+        // The doctor only writes medicine; no outcome is chosen and completion still sends the patient to pay.
+        $encounter = $visit->refresh()->activeClinicalEncounter;
+        $clinical = app(ClinicalEncounterService::class);
+        $clinical->addPrescription($encounter, ['items' => [[
+            'medicine_id' => $this->medicineId(), 'dose' => '1 tablet', 'frequency' => 'OD',
+            'duration_value' => 3, 'duration_unit' => 'days', 'route' => 'Oral', 'quantity' => 3,
+        ]]], $this->admin);
+        $clinical->completeEncounter($encounter->refresh(), $this->admin);
+
+        $this->assertSame('discharged_home', $encounter->refresh()->outcome->value);
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->refresh()->visit_status);
+        $this->assertSame('BIL', $visit->currentDepartment->code);
+    }
+
+    public function test_receipt_lists_paid_services_and_tells_the_patient_where_to_go(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $labCharge = $visit->laboratoryOrders()->sole()->items()->sole()->invoiceItem;
+        $this->pay($invoice, 1000, [$labCharge->id => '1000.00']);
+        $receipt = $invoice->receipts()->sole();
+
+        $this->get(route('billing.receipts.print', ['receipt' => $receipt, 'paper' => '58']))
+            ->assertOk()
+            ->assertSee('size: 58mm auto', false)
+            ->assertSeeText('RISITI YA MALIPO')
+            ->assertSeeText('1812-001')
+            ->assertSeeText('Malaria RDT')
+            ->assertDontSeeText('Amoxicillin')
+            ->assertSeeText('Peleka risiti hii Maabara upimwe.')
+            ->assertDontSeeText('Famasi')
+            ->assertSeeText('Remaining balance');
+
+        \Livewire\Livewire::test(\App\Livewire\Billing\Invoices\Show::class, ['invoice' => $invoice])
+            ->assertDontSee('Print risiti')
+            ->assertSee($receipt->receipt_number)
+            ->set('receiptToPrintId', $receipt->id)
+            ->assertSee('Print risiti')
+            ->assertSee(str_replace('/', '\\/', route('billing.receipts.print', $receipt)), false)
+            ->call('closeReceiptModal')
+            ->assertSet('receiptToPrintId', null);
+    }
+
+    public function test_billing_dashboard_filters_by_period_service_type_and_opens_card_lists(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $labCharge = $visit->laboratoryOrders()->sole()->items()->sole()->invoiceItem;
+        $this->pay($invoice, 1000, [$labCharge->id => '1000.00']);
+
+        $dashboard = \Livewire\Livewire::test(\App\Livewire\Billing\Dashboard::class)
+            ->assertOk()
+            ->assertSee('Fedha iliyokusanywa')
+            ->assertSee('TSh 1,000')
+            ->assertSee('Vipimo vya maabara')
+            ->assertSee('Malaria RDT');
+
+        // Medicine filter: nothing collected, the declined medicine is owed.
+        $dashboard->call('setCategory', 'medicine')
+            ->assertSet('category', 'medicine')
+            ->assertDontSee('Malaria RDT')
+            ->call('setFocus', 'outstanding')
+            ->assertSee('Huduma ambazo hazijalipwa')
+            ->assertSee('Amoxicillin')
+            ->assertSee('TSh 825');
+
+        // Toggling the same category clears it; an old period hides today's work.
+        $dashboard->call('setCategory', 'medicine')->assertSet('category', '')
+            ->set('period', 'custom')->set('from', '2020-01-01')->set('to', '2020-01-31')
+            ->call('setFocus', 'collected')
+            ->assertSee('Hakuna malipo kwa kipindi hiki.')
+            ->call('setFocus', 'sessions')
+            ->assertSee('Cashier sessions zilizo wazi')
+            ->call('resetFilters')->assertSet('period', 'today');
+
+        \Livewire\Livewire::withQueryParams(['period' => 'nonsense', 'category' => 'x', 'method' => 'abc', 'focus' => 'evil'])
+            ->test(\App\Livewire\Billing\Dashboard::class)
+            ->assertSet('period', 'today')->assertSet('category', '')->assertSet('methodId', '')->assertSet('focus', 'collected');
+    }
+
+    public function test_reception_queue_filters_by_status_and_department_and_moves_patients(): void
+    {
+        $visit = $this->opdVisit();
+        $queue = $visit->currentQueue;
+        $otherFacility = Facility::query()->create(['name' => 'Other', 'code' => 'OTH', 'facility_type' => 'dispensary', 'ownership_type' => 'private', 'phone_primary' => '+255700000001', 'region' => 'Dar', 'district' => 'Ilala', 'ward' => 'Kariakoo', 'physical_address' => 'x', 'created_by' => $this->admin->id, 'updated_by' => $this->admin->id]);
+        $foreign = PatientQueue::query()->create([...$queue->only(['visit_id', 'patient_id', 'department_id', 'queue_date', 'priority', 'position', 'checked_in_at', 'created_by']), 'facility_id' => $otherFacility->id, 'queue_number' => 'X-1', 'queue_status' => QueueStatus::Waiting]);
+
+        $screen = \Livewire\Livewire::test(\App\Livewire\Reception\Queue::class)
+            ->assertOk()
+            ->assertSee('Wanasubiri')
+            ->assertSee($queue->queue_number)
+            ->assertSee('1812-001')
+            ->call('callPatient', $queue->id);
+        $this->assertSame(QueueStatus::Called, $queue->refresh()->queue_status);
+
+        $screen->call('setStatus', 'waiting')->assertDontSee($queue->queue_number)
+            ->call('setStatus', 'waiting')->assertSet('status', '')->assertSee('Ita tena')
+            ->call('skip', $queue->id);
+        $this->assertSame(QueueStatus::Skipped, $queue->refresh()->queue_status);
+
+        $screen->call('complete', $queue->id)->assertSee($queue->queue_number)->assertDontSee('Maliza')
+            ->call('setStatus', 'waiting')->assertDontSee($queue->queue_number)
+            ->call('setStatus', 'completed')->assertSee($queue->queue_number);
+        $this->assertSame(QueueStatus::Completed, $queue->refresh()->queue_status);
+
+        // Completed entries cannot be called again, and other facilities are untouchable.
+        $screen->call('callPatient', $queue->id)->call('complete', $foreign->id);
+        $this->assertSame(QueueStatus::Completed, $queue->refresh()->queue_status);
+        $this->assertSame(QueueStatus::Waiting, $foreign->refresh()->queue_status);
+
+        $lab = Department::query()->forCurrentFacility()->where('code', 'LAB')->sole();
+        $screen->call('setStatus', '')->call('setDepartment', (string) $lab->id)
+            ->assertSee('Hakuna mgonjwa kwenye foleni hii.');
+    }
+
+    public function test_opd_queue_cards_filter_by_stage_and_label_the_doctor_action(): void
+    {
+        $visit = $this->opdVisit();
+        $visit->update(['visit_status' => VisitStatus::AwaitingDepartment]);
+
+        $screen = \Livewire\Livewire::test(\App\Livewire\Opd\Queue::class)
+            ->assertOk()
+            ->assertSee('Wanasubiri daktari')
+            ->assertSee('1812-001')
+            ->assertSee('aria-label="Anza consultation"', false)
+            ->assertSee(route('opd.consultation', $visit), false)
+            ->call('setStage', 'consulting')
+            ->assertDontSee('1812-001')
+            ->assertSee('Hakuna mgonjwa OPD queue.')
+            ->call('setStage', 'consulting')
+            ->assertSet('stage', '')
+            ->set('search', $visit->visit_number)
+            ->assertSee('1812-001')
+            ->set('search', 'hakuna-mtu')
+            ->assertDontSee('1812-001');
+
+        app(ClinicalEncounterService::class)->startEncounter($visit, $this->admin);
+        $screen->set('search', '')->call('setStage', 'consulting')->assertSee('1812-001')->assertSee('aria-label="Endelea na consultation"', false);
+    }
+
+    public function test_partial_consultation_is_not_available_in_billing_only_mode(): void
+    {
+        $this->billingOnly();
+        [, $encounter] = $this->consultationWithOrders();
+
+        $this->expectException(ValidationException::class);
+        app(ClinicalEncounterService::class)->partialCompleteEncounter($encounter->refresh(), $this->admin);
+    }
+
+    private function billingOnly(): void
+    {
+        app(WorkflowModeService::class)->update(currentFacility(), WorkflowMode::BillingOnly, false, $this->admin);
+    }
+
+    /** @return array{Visit, ClinicalEncounter} */
+    private function consultationWithOrders(): array
+    {
+        $visit = $this->opdVisit();
+        $clinical = app(ClinicalEncounterService::class);
+        $encounter = $clinical->startEncounter($visit, $this->admin);
+
+        $clinical->addLabOrder($encounter->refresh(), ['service_ids' => [$this->labService()->id]], $this->admin);
+        $clinical->addPrescription($encounter->refresh(), ['items' => [[
+            'medicine_id' => $this->medicineId(), 'dose' => '1 tablet', 'frequency' => 'OD',
+            'duration_value' => 3, 'duration_unit' => 'days', 'route' => 'Oral', 'quantity' => 3,
+        ]]], $this->admin);
+        $this->prepareForCompletion($encounter);
+
+        return [$visit->refresh(), $encounter];
+    }
+
+    private function prepareForCompletion(ClinicalEncounter $encounter): void
+    {
+        $clinical = app(ClinicalEncounterService::class);
+        $clinical->saveDraft($encounter, ['clinical_summary' => 'Stable', 'treatment_plan' => 'As ordered', 'outcome' => 'discharged_home'], $this->admin);
+        $clinical->addDiagnosis($encounter->refresh(), ['diagnosis_type' => 'final', 'diagnosis_name' => 'Acute illness', 'certainty' => 'confirmed', 'is_primary' => true], $this->admin);
+    }
+
+    private function opdVisit(): Visit
+    {
+        $opd = Department::query()->forCurrentFacility()->where('code', 'OPD')->firstOrFail();
+        $patient = Patient::query()->create(['facility_id' => currentFacility()->id, 'patient_number' => 'PAT-2026-'.fake()->unique()->numerify('######'), 'first_name' => '1812-001', 'last_name' => '', 'gender' => 'unknown', 'patient_status' => 'active', 'created_by' => $this->admin->id, 'registered_at' => now()]);
+        $visit = Visit::query()->create([
+            'facility_id' => currentFacility()->id, 'patient_id' => $patient->id,
+            'visit_number' => 'VIS-2026-'.fake()->unique()->numerify('######'), 'visit_type' => 'new_patient',
+            'payer_type' => 'cash', 'destination_department_id' => $opd->id, 'current_department_id' => $opd->id,
+            'visit_status' => VisitStatus::InProgress, 'priority' => 'normal', 'registered_at' => now(), 'created_by' => $this->admin->id,
+        ]);
+        $queue = PatientQueue::query()->create([
+            'facility_id' => currentFacility()->id, 'visit_id' => $visit->id, 'patient_id' => $patient->id,
+            'department_id' => $opd->id, 'queue_number' => 'OPD-'.fake()->unique()->numerify('###'), 'queue_date' => today(),
+            'queue_status' => QueueStatus::Waiting, 'priority' => 'normal', 'position' => 1, 'checked_in_at' => now(), 'created_by' => $this->admin->id,
+        ]);
+        $visit->update(['current_queue_id' => $queue->id]);
+
+        return $visit->refresh();
+    }
+
+    private function labService(): Service
+    {
+        $category = ServiceCategory::query()->firstOrCreate(
+            ['facility_id' => currentFacility()->id, 'code' => 'LABC'],
+            ['name' => 'Laboratory', 'category_type' => 'laboratory', 'is_active' => true, 'created_by' => $this->admin->id],
+        );
+        $service = Service::query()->create(['facility_id' => currentFacility()->id, 'service_category_id' => $category->id, 'name' => 'Malaria RDT', 'code' => 'MRDT', 'service_type' => 'laboratory_test', 'requires_payment' => true, 'is_active' => true, 'created_by' => $this->admin->id]);
+        ServicePrice::query()->create(['facility_id' => currentFacility()->id, 'service_id' => $service->id, 'payer_type' => 'cash', 'amount' => 1000, 'currency' => 'TZS', 'is_active' => true, 'created_by' => $this->admin->id]);
+
+        return $service;
+    }
+
+    private function medicineId(): int
+    {
+        $unit = MedicineUnit::query()->firstOrCreate(['facility_id' => currentFacility()->id, 'name' => 'Tablet'], ['symbol' => 'tab', 'is_active' => true, 'created_by' => $this->admin->id]);
+        ServiceCategory::query()->firstOrCreate(['facility_id' => currentFacility()->id, 'code' => 'PHA'], ['name' => 'Pharmacy', 'category_type' => 'pharmacy', 'is_active' => true, 'created_by' => $this->admin->id]);
+
+        return app(MedicineCatalogService::class)->createMedicine([
+            'name' => 'Amoxicillin 500mg', 'code' => 'AMOX500', 'purchase_unit_id' => $unit->id, 'dispensing_unit_id' => $unit->id,
+            'pack_size' => 1, 'purchase_to_dispensing_factor' => 1, 'reorder_level' => 0, 'is_active' => true, 'cash_price' => 275,
+        ], $this->admin)->id;
+    }
+
+    private function pay(Invoice $invoice, int $amount, ?array $allocations = null): void
+    {
+        $cash = PaymentMethod::query()->firstOrCreate(
+            ['facility_id' => currentFacility()->id, 'code' => 'CASH-BO'],
+            ['name' => 'Cash', 'type' => 'cash', 'is_cash' => true, 'is_active' => true],
+        );
+        app(PaymentConfirmationService::class)->confirmPayment($invoice->refresh(), $cash, $amount, $this->admin, $allocations === null ? [] : ['allocations' => $allocations]);
+    }
+
+    private function assertNoQueueAt(Visit $visit, array $codes): void
+    {
+        $this->assertFalse(
+            PatientQueue::query()->where('visit_id', $visit->id)->whereHas('department', fn ($query) => $query->whereIn('code', $codes))->exists(),
+            'Unexpected queue at '.implode('/', $codes),
+        );
+    }
+}

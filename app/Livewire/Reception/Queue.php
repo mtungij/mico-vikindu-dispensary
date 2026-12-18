@@ -2,21 +2,46 @@
 
 namespace App\Livewire\Reception;
 
+use App\Enums\QueueStatus;
 use App\Models\Department;
 use App\Models\PatientQueue;
 use App\Services\LaboratoryReportService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 class Queue extends Component
 {
+    /** Status filters shown as summary cards, with Swahili labels. */
+    public const STATUSES = [
+        'waiting' => 'Wanasubiri',
+        'called' => 'Wameitwa',
+        'serving' => 'Wanahudumiwa',
+        'skipped' => 'Waliorukwa',
+        'completed' => 'Wamemaliza',
+    ];
+
+    public const PRIORITIES = [
+        'emergency' => 'Dharura',
+        'urgent' => 'Haraka',
+        'normal' => 'Kawaida',
+    ];
+
+    /** Statuses that still need attention; counted on the department tabs. */
+    private const ACTIVE = ['waiting', 'called', 'serving', 'skipped'];
+
+    #[Url]
     public string $department = '';
 
+    #[Url]
     public string $status = '';
 
+    #[Url]
     public string $priority = '';
 
+    #[Url(as: 'q')]
     public string $search = '';
 
     public function mount(): void
@@ -24,35 +49,91 @@ class Queue extends Component
         Gate::authorize('reception.manage-queue');
     }
 
-    public function callPatient(PatientQueue $queue): void
+    public function setStatus(string $status): void
     {
-        $queue->update(['queue_status' => 'called', 'called_at' => now()]);
+        $this->status = $this->status === $status || ! array_key_exists($status, self::STATUSES) ? '' : $status;
     }
 
-    public function skip(PatientQueue $queue): void
+    public function setDepartment(string $department): void
     {
-        $queue->update(['queue_status' => 'skipped', 'skipped_at' => now()]);
+        $this->department = $department;
     }
 
-    public function complete(PatientQueue $queue): void
+    public function callPatient(int $queueId): void
     {
-        $queue->update(['queue_status' => 'completed', 'service_completed_at' => now()]);
+        $queue = $this->todaysQueue($queueId, ['waiting', 'skipped', 'called']);
+        $queue?->update(['queue_status' => QueueStatus::Called, 'called_at' => now()]);
+    }
+
+    public function skip(int $queueId): void
+    {
+        $queue = $this->todaysQueue($queueId, ['waiting', 'called']);
+        $queue?->update(['queue_status' => QueueStatus::Skipped, 'skipped_at' => now()]);
+    }
+
+    public function complete(int $queueId): void
+    {
+        $queue = $this->todaysQueue($queueId, ['waiting', 'called', 'serving', 'skipped']);
+        $queue?->update(['queue_status' => QueueStatus::Completed, 'service_completed_at' => now()]);
     }
 
     public function render(LaboratoryReportService $reports): View
     {
-        $queues = PatientQueue::query()->forCurrentFacility()->with(['patient', 'visit.laboratoryOrders.items.results', 'department'])->whereDate('queue_date', today())
-            ->when($this->department, fn ($q) => $q->where('department_id', $this->department))->when($this->status, fn ($q) => $q->where('queue_status', $this->status))->when($this->priority, fn ($q) => $q->where('priority', $this->priority))
-            ->when($this->search, fn ($q) => $q->whereHas('patient', fn ($q) => $q->where('first_name', 'like', "%{$this->search}%")->orWhere('last_name', 'like', "%{$this->search}%")->orWhere('patient_number', 'like', "%{$this->search}%")))
-            ->orderByRaw("case priority when 'emergency' then 1 when 'urgent' then 2 else 3 end")->orderBy('created_at')->get();
+        $counts = $this->baseQuery(withStatus: false)
+            ->selectRaw('queue_status, COUNT(*) as total')
+            ->groupBy('queue_status')
+            ->pluck('total', 'queue_status');
+
+        $departmentCounts = PatientQueue::query()->forCurrentFacility()->whereDate('queue_date', today())
+            ->whereIn('queue_status', self::ACTIVE)
+            ->selectRaw('department_id, COUNT(*) as total')
+            ->groupBy('department_id')
+            ->pluck('total', 'department_id');
+
+        $queues = $this->baseQuery()
+            ->with(['patient', 'visit.laboratoryOrders.items.results', 'department'])
+            ->orderByRaw("case queue_status when 'called' then 1 when 'serving' then 2 when 'waiting' then 3 when 'skipped' then 4 else 5 end")
+            ->orderByRaw("case priority when 'emergency' then 1 when 'urgent' then 2 else 3 end")
+            ->orderBy('created_at')
+            ->get();
+
         $reportEligibility = $queues
             ->flatMap(fn (PatientQueue $queue) => $queue->visit->laboratoryOrders)
             ->mapWithKeys(fn ($order): array => [$order->id => $reports->isEligible($order)]);
 
         return view('livewire.reception.queue', [
             'queues' => $queues,
-            'departments' => Department::query()->forCurrentFacility()->get(),
+            'counts' => $counts,
+            'departments' => Department::query()->forCurrentFacility()->where('queue_enabled', true)->where('is_active', true)->orderBy('name')->get(),
+            'departmentCounts' => $departmentCounts,
             'reportEligibility' => $reportEligibility,
-        ])->layout('components.layouts.app', ['title' => 'Reception Queue', 'description' => 'Foleni ya wagonjwa.']);
+        ])->layout('components.layouts.app', ['title' => 'Reception Queue', 'description' => 'Foleni ya wagonjwa wa leo.']);
+    }
+
+    private function baseQuery(bool $withStatus = true): Builder
+    {
+        $search = trim($this->search);
+
+        return PatientQueue::query()->forCurrentFacility()->whereDate('queue_date', today())
+            ->when($this->department !== '', fn ($query) => $query->where('department_id', (int) $this->department))
+            ->when($this->priority !== '', fn ($query) => $query->where('priority', $this->priority))
+            ->when($withStatus && $this->status !== '', fn ($query) => $query->where('queue_status', $this->status))
+            ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
+                ->where('queue_number', 'like', "%{$search}%")
+                ->orWhereHas('visit', fn ($visit) => $visit->where('visit_number', 'like', "%{$search}%"))
+                ->orWhereHas('patient', fn ($patient) => $patient->where('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%")
+                    ->orWhere('patient_number', 'like', "%{$search}%")
+                    ->orWhere('primary_phone', 'like', "%{$search}%"))));
+    }
+
+    /** A queue entry of this facility, today, in one of the allowed states. */
+    private function todaysQueue(int $queueId, array $allowedStatuses): ?PatientQueue
+    {
+        Gate::authorize('reception.manage-queue');
+
+        return PatientQueue::query()->forCurrentFacility()->whereDate('queue_date', today())
+            ->whereIn('queue_status', $allowedStatuses)
+            ->find($queueId);
     }
 }

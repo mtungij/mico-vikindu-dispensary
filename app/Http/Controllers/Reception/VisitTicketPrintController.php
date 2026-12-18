@@ -20,7 +20,7 @@ class VisitTicketPrintController extends Controller
         abort_unless($visit->facility_id === currentFacility()?->id && $request->user()->belongsToCurrentFacility(), 404);
 
         $paper = in_array($request->query('paper'), self::PAPER_SIZES, true) ? $request->query('paper') : '80';
-        $visit->load(['patient', 'consultationService', 'destinationDepartment', 'invoice']);
+        $visit->load(['patient', 'consultationService', 'destinationDepartment', 'invoice', 'currentQueue']);
 
         ActivityLog::query()->create([
             'user_id' => $request->user()->id,

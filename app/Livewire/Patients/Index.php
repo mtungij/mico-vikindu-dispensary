@@ -154,6 +154,9 @@ class Index extends Component
     }
 
     /** Billing-only: one click, no patient details; the patient gets today's next number. */
+    /** Billing-only quick registration: the patient's name is the only detail asked for. */
+    public string $quickName = '';
+
     public function quickSave(ReceptionWorkflowService $workflow): mixed
     {
         abort_unless($this->quickMode(), 404);
@@ -161,7 +164,11 @@ class Index extends Component
         $this->resetErrorBag();
 
         try {
-            $result = $workflow->registerNumberOnly($this->visit->data(), auth()->user());
+            $this->validate(['quickName' => ['required', 'string', 'min:2', 'max:120']], [
+                'quickName.required' => 'Andika jina la mgonjwa.',
+                'quickName.min' => 'Jina la mgonjwa liwe na angalau herufi 2.',
+            ]);
+            $result = $workflow->registerNumberOnly($this->visit->data(), auth()->user(), $this->quickName);
         } catch (ValidationException $exception) {
             $this->showValidationFailure($exception);
 
@@ -169,7 +176,8 @@ class Index extends Component
         }
 
         $this->showModal = false;
-        Notifier::success('Namba '.$result['daily_number'].' imesajiliwa.');
+        Notifier::success($result['patient']->fullName().' amesajiliwa.');
+        $this->reset('quickName');
 
         // Print the ticket first; "Endelea" then goes on to payment (or stays here).
         $this->ticketVisitId = $result['visit']->id;
@@ -554,7 +562,7 @@ class Index extends Component
             ? Patient::query()->forCurrentFacility()->with(['latestVisit', 'activeVisit.currentDepartment', 'activeVisit.invoice', 'activeVisit.laboratoryOrders'])->find($this->selectedPatientId)
             : null;
 
-        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::selectable(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'quickMode' => $this->quickMode(), 'quickChargesConsultation' => $this->quickChargesConsultation(), 'ticketVisit' => $this->ticketVisitId ? Visit::query()->forCurrentFacility()->with(['patient', 'consultationService', 'invoice'])->find($this->ticketVisitId) : null, 'registrationPayerTypes' => app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility()) ? [PayerType::Cash] : PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
+        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::selectable(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'quickMode' => $this->quickMode(), 'quickChargesConsultation' => $this->quickChargesConsultation(), 'ticketVisit' => $this->ticketVisitId ? Visit::query()->forCurrentFacility()->with(['patient', 'consultationService', 'invoice', 'currentQueue'])->find($this->ticketVisitId) : null, 'registrationPayerTypes' => app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility()) ? [PayerType::Cash] : PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
             ->layout('components.layouts.app', ['title' => 'Wagonjwa', 'description' => 'Sajili wagonjwa na fungua visits.']);
     }
 

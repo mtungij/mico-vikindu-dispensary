@@ -165,6 +165,11 @@ class ProcedureOrderService
 
     public function releasePaidInvoice(Invoice $invoice, $actor): void
     {
+        // Billing-only visits settle paid procedures instead of queuing them.
+        if (app(BillingOnlySettlementService::class)->appliesToInvoice($invoice)) {
+            return;
+        }
+
         DB::transaction(function () use ($invoice, $actor): void {
             $invoice = $this->invoices->calculateTotals($invoice);
             ClinicalProcedureOrder::query()->where('facility_id', $invoice->facility_id)->where('visit_id', $invoice->visit_id)->where('status', ProcedureOrderStatus::AwaitingPayment)

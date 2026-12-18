@@ -222,13 +222,8 @@
                     <x-card>
                         <h3 class="mb-3 font-semibold">Medication Orders</h3>
                         <div class="grid gap-3 md:grid-cols-2">
-                            @if($medicines->isNotEmpty())
-                                <x-text-input wire:model.live.debounce.300ms="medicineSearch" placeholder="Search medicine..." />
-                                <div>
-                                    <x-select-input wire:model="prescriptionItemForm.medicine_id" class="w-full"><option value="">Select medicine</option>@foreach($medicines as $medicine)<option value="{{ $medicine->id }}" @disabled(! $medicine->billing_readiness['ready'])>{{ $medicine->name }} {{ $medicine->strength ? '· '.$medicine->strength : '' }} — {{ $medicine->billing_readiness['label'] }}</option>@endforeach</x-select-input>
-                                    <x-input-error :messages="$errors->get('prescriptionItemForm.medicine_id')" class="mt-1" />
-                                    <p class="mt-1 text-xs text-slate-500">Unavailable medicines remain visible so Billing/Administrator can correct their configuration.</p>
-                                </div>
+                            @if($facilityHasMedicines)
+                                <x-medicine-picker :medicines="$medicines" :selected="$selectedMedicine" :search="$medicineSearch" />
                             @else
                                 <div class="md:col-span-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200">No medicine is configured for this facility. Contact Pharmacy/Administrator to configure a medicine, billing service, and price.<x-input-error :messages="$errors->get('prescriptionItemForm.medicine_id')" class="mt-1" /></div>
                             @endif
@@ -240,7 +235,7 @@
                                     @if($prescriptionItemForm->dose && ! array_key_exists($prescriptionItemForm->dose, $doseOptions))<option value="{{ $prescriptionItemForm->dose }}">{{ $prescriptionItemForm->dose }}</option>@endif
                                     <option value="custom">Custom</option>
                                 </x-select-input>
-                                @if($prescriptionItemForm->dose_choice === 'custom')<x-text-input wire:model.live.debounce.300ms="prescriptionItemForm.custom_dose" placeholder="e.g. 500 mg or 1 vial" class="mt-2 w-full" />@endif
+                                @if($prescriptionItemForm->dose_choice === 'custom')<x-text-input wire:model.blur="prescriptionItemForm.custom_dose" placeholder="e.g. 500 mg or 1 vial" class="mt-2 w-full" />@endif
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.dose')" class="mt-1" />
                             </div>
                             <div>
@@ -250,7 +245,7 @@
                                     @foreach(\App\Support\MedicationDirections::FREQUENCIES as $frequency)<option value="{{ $frequency }}">{{ $frequency }}</option>@endforeach
                                     <option value="custom">Custom</option>
                                 </x-select-input>
-                                @if($prescriptionItemForm->frequency_choice === 'custom')<x-text-input wire:model.live.debounce.300ms="prescriptionItemForm.custom_frequency" placeholder="Describe the exact schedule" class="mt-2 w-full" />@endif
+                                @if($prescriptionItemForm->frequency_choice === 'custom')<x-text-input wire:model.blur="prescriptionItemForm.custom_frequency" placeholder="Describe the exact schedule" class="mt-2 w-full" />@endif
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.frequency')" class="mt-1" />
                             </div>
                             <div>
@@ -266,7 +261,7 @@
                             <div>
                                 <label class="mb-1 block text-sm font-medium">Route</label>
                                 <x-select-input wire:model.live="prescriptionItemForm.route_choice" class="w-full"><option value="">Select route</option>@foreach(\App\Support\MedicationDirections::ROUTES as $route)<option value="{{ $route }}">{{ $route }}</option>@endforeach<option value="custom">Other</option></x-select-input>
-                                @if($prescriptionItemForm->route_choice === 'custom')<x-text-input wire:model.live.debounce.300ms="prescriptionItemForm.custom_route" placeholder="Specify other route" class="mt-2 w-full" />@endif
+                                @if($prescriptionItemForm->route_choice === 'custom')<x-text-input wire:model.blur="prescriptionItemForm.custom_route" placeholder="Specify other route" class="mt-2 w-full" />@endif
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.route')" class="mt-1" />
                             </div>
                             <div>
@@ -489,10 +484,16 @@
                         <span wire:loading.remove wire:target="saveDraft">Save Draft</span>
                         <span wire:loading wire:target="saveDraft">Saving Draft...</span>
                     </x-secondary-button>
-                    <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                        <button type="button" wire:click="partialConsultation" wire:loading.attr="disabled" wire:target="partialConsultation" class="rounded-md bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-60">Partial Consultation</button>
-                        <p class="mt-1">Tuma huduma za awali kama Lab, dawa, procedure au treatment bila kufunga consultation.</p>
-                    </div>
+                    @if(app(\App\Services\WorkflowModeService::class)->isBillingOnly($visit))
+                        <div class="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+                            Ukikamilisha, mgonjwa ataenda kwa cashier kulipia dawa na vipimo ulivyoagiza. Hakuna foleni ya maabara wala famasi.
+                        </div>
+                    @else
+                        <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            <button type="button" wire:click="partialConsultation" wire:loading.attr="disabled" wire:target="partialConsultation" class="rounded-md bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-60">Partial Consultation</button>
+                            <p class="mt-1">Tuma huduma za awali kama Lab, dawa, procedure au treatment bila kufunga consultation.</p>
+                        </div>
+                    @endif
                     @if($encounter->partial_completed_at)
                         <p class="text-sm text-amber-800">Initial treatment and orders have been sent. Consultation remains open.</p>
                     @endif

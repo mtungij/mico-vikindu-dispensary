@@ -158,6 +158,27 @@ class Consultation extends Component
         $this->prescriptionItemForm->resetForm();
     }
 
+    public function selectMedicine(int $medicineId): void
+    {
+        $medicine = Medicine::query()->forCurrentFacility()->active()->findOrFail($medicineId);
+        $readiness = app(MedicineBillingReadinessService::class)->inspect($medicine, $this->visit);
+        if (! $readiness['ready']) {
+            $this->addError('prescriptionItemForm.medicine_id', $medicine->name.': '.$readiness['label']);
+
+            return;
+        }
+        $this->prescriptionItemForm->medicine_id = $medicine->id;
+        $this->updatedPrescriptionItemFormMedicineId($medicine->id);
+        $this->medicineSearch = '';
+        $this->resetErrorBag('prescriptionItemForm.medicine_id');
+    }
+
+    public function clearMedicine(): void
+    {
+        $this->prescriptionItemForm->medicine_id = null;
+        $this->updatedPrescriptionItemFormMedicineId(null);
+    }
+
     public function updatedPrescriptionItemFormMedicineId(?int $medicineId): void
     {
         $medicine = $medicineId ? Medicine::query()->forCurrentFacility()->with(['dosageForm', 'route'])->find($medicineId) : null;
@@ -315,10 +336,13 @@ class Consultation extends Component
         $selectedMedicine = $this->prescriptionItemForm->medicine_id
             ? Medicine::query()->forCurrentFacility()->with(['dosageForm', 'dispensingUnit'])->find($this->prescriptionItemForm->medicine_id)
             : null;
+        $selectedMedicine?->setAttribute('billing_readiness', $readiness->inspect($selectedMedicine, $this->visit));
 
         return view('livewire.dental.consultation', [
             'dentalServices' => Service::query()->forCurrentFacility()->whereIn('service_type', ['dental_service', 'procedure'])->where('is_active', true)->orderBy('name')->get(),
             'medicines' => $medicines,
+            'selectedMedicine' => $selectedMedicine,
+            'facilityHasMedicines' => $medicines->isNotEmpty() || Medicine::query()->forCurrentFacility()->exists(),
             'doseOptions' => MedicationDirections::doseOptions($selectedMedicine),
             'prescriptions' => $this->dentalEncounter->clinicalEncounter->prescriptions,
             'isReadOnly' => $this->dentalEncounter->isCompleted(),

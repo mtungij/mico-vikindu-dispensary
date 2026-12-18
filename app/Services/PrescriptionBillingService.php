@@ -117,6 +117,11 @@ class PrescriptionBillingService
 
     public function releasePaidInvoice(Invoice $invoice, $actor): void
     {
+        // Billing-only visits settle paid medicine instead of queuing it at the pharmacy.
+        if (app(BillingOnlySettlementService::class)->appliesToInvoice($invoice)) {
+            return;
+        }
+
         DB::transaction(function () use ($invoice, $actor): void {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
             $invoice = $this->statuses->recalculate($invoice);

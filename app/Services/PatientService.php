@@ -12,12 +12,14 @@ class PatientService
     public function createPatient(array $data, $actor): Patient
     {
         return DB::transaction(function () use ($data, $actor): Patient {
-            if (blank($data['date_of_birth'] ?? null) && filled($data['age_years'] ?? null)) {
+            if (blank($data['date_of_birth'] ?? null) && (filled($data['age_years'] ?? null) || filled($data['age_months'] ?? null))) {
                 $data['date_of_birth'] = now()->subYears((int) $data['age_years'])->subMonths((int) ($data['age_months'] ?? 0))->toDateString();
                 $data['date_of_birth_is_estimated'] = true;
             }
             if (filled($data['primary_phone'] ?? null)) {
                 $data['primary_phone'] = $this->phone->normalize($data['primary_phone']);
+            } elseif (array_key_exists('primary_phone', $data)) {
+                $data['primary_phone'] = null;
             }
             return Patient::query()->create([
                 ...$data,

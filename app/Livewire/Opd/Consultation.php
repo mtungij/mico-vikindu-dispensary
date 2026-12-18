@@ -29,6 +29,7 @@ use App\Services\OpdConsultationAvailabilityService;
 use App\Services\PrescriptionService;
 use App\Services\ProcedureOrderService;
 use App\Services\VisitClosureService;
+use App\Services\WorkflowModeService;
 use App\Support\MedicationDirections;
 use App\Support\Notifier;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -159,6 +160,11 @@ class Consultation extends Component
         }
         Gate::authorize('view', $this->encounter);
         $this->form->fillFromModel($this->encounter);
+        // Billing-only facilities track money only, so the usual outcome is preselected.
+        if (! $this->encounter->isReadOnly() && in_array($this->form->outcome, [null, '', ClinicalOutcome::Ongoing->value], true)
+            && app(WorkflowModeService::class)->isBillingOnly($this->visit)) {
+            $this->form->outcome = ClinicalOutcome::DischargedHome->value;
+        }
         $this->appointmentForm->patient_id = $this->visit->patient_id;
         $this->appointmentForm->department_id = $this->encounter->department_id;
     }
@@ -407,6 +413,27 @@ class Consultation extends Component
             $this->prescriptionItemForm->route_choice = $route;
             $this->prescriptionItemForm->route = $route;
         }
+    }
+
+    public function selectMedicine(int $medicineId): void
+    {
+        $medicine = Medicine::query()->forCurrentFacility()->active()->findOrFail($medicineId);
+        $readiness = app(MedicineBillingReadinessService::class)->inspect($medicine, $this->visit);
+        if (! $readiness['ready']) {
+            $this->addError('prescriptionItemForm.medicine_id', $medicine->name.': '.$readiness['label']);
+
+            return;
+        }
+        $this->prescriptionItemForm->medicine_id = $medicine->id;
+        $this->updatedPrescriptionItemFormMedicineId($medicine->id);
+        $this->medicineSearch = '';
+        $this->resetErrorBag('prescriptionItemForm.medicine_id');
+    }
+
+    public function clearMedicine(): void
+    {
+        $this->prescriptionItemForm->medicine_id = null;
+        $this->updatedPrescriptionItemFormMedicineId(null);
     }
 
     public function updatedPrescriptionItemFormDoseChoice(string $choice): void
@@ -845,12 +872,15 @@ class Consultation extends Component
         $selectedMedicine = $this->prescriptionItemForm->medicine_id
             ? Medicine::query()->forCurrentFacility()->with(['dosageForm', 'dispensingUnit'])->find($this->prescriptionItemForm->medicine_id)
             : null;
+        $selectedMedicine?->setAttribute('billing_readiness', $readiness->inspect($selectedMedicine, $this->visit));
 
         return view('livewire.opd.consultation', [
             'labTests' => LaboratoryTest::query()->forCurrentFacility()->with(['service', 'category', 'specimenType'])->where('is_active', true)->whereHas('service', fn ($query) => $query->where('is_active', true))->orderBy('name')->get(),
             'labServices' => Service::query()->forCurrentFacility()->where('service_type', 'laboratory_test')->where('is_active', true)->get(),
             'procedureServices' => Service::query()->forCurrentFacility()->where('service_type', 'procedure')->where('is_active', true)->get(),
             'medicines' => $medicines,
+            'selectedMedicine' => $selectedMedicine,
+            'facilityHasMedicines' => $medicines->isNotEmpty() || Medicine::query()->forCurrentFacility()->exists(),
             'doseOptions' => MedicationDirections::doseOptions($selectedMedicine),
             'admissionConfigured' => Department::query()->forCurrentFacility()->where('code', 'BED')->where('is_active', true)->where('can_receive_patients', true)->where('queue_enabled', true)->exists(),
             'canViewLaboratoryResults' => $canViewLaboratoryResults,

@@ -40,6 +40,9 @@ class Show extends Component
 
     public ?string $payment_idempotency_key = null;
 
+    /** Receipt offered for printing right after a payment is confirmed. */
+    public ?int $receiptToPrintId = null;
+
     public bool $showOpenSessionPrompt = false;
 
     public bool $showCashierSessionModal = false;
@@ -239,6 +242,7 @@ class Show extends Component
                     ? 'Partial payment recorded. Only the selected items received payment.'
                     : 'Malipo yamethibitishwa'.($receiptNumber ? " na risiti namba {$receiptNumber} imetengenezwa." : '.'));
 
+            $this->receiptToPrintId = $payment->receipt?->id;
             Notifier::success($message);
             $this->dispatch('payment-confirmed', invoiceId: $this->invoice->id);
         } catch (ValidationException $exception) {
@@ -276,6 +280,11 @@ class Show extends Component
             'title' => $this->invoice->invoice_number,
             'description' => 'Invoice details, payer split and payments.',
         ]);
+    }
+
+    public function closeReceiptModal(): void
+    {
+        $this->receiptToPrintId = null;
     }
 
     private function loadInvoice(Invoice $invoice): Invoice

@@ -52,6 +52,14 @@ class PatientPersonalForm extends Form
 
     public ?string $occupation = null;
 
+    public const BLOOD_GROUPS = [
+        'unknown' => 'Haijulikani',
+        'A+' => 'A+', 'A-' => 'A-',
+        'B+' => 'B+', 'B-' => 'B-',
+        'AB+' => 'AB+', 'AB-' => 'AB-',
+        'O+' => 'O+', 'O-' => 'O-',
+    ];
+
     public string $blood_group = 'unknown';
 
     public ?string $known_allergies = null;
@@ -73,7 +81,7 @@ class PatientPersonalForm extends Form
         return [
             'first_name' => ['required', 'string', 'max:60'], 'last_name' => ['required', 'string', 'max:60'], 'middle_name' => ['nullable', 'string', 'max:60'],
             'gender' => ['required', Rule::enum(Gender::class)], 'date_of_birth' => ['nullable', 'date', 'before_or_equal:today'], 'age_years' => ['nullable', 'integer', 'min:0', 'max:130'], 'age_months' => ['nullable', 'integer', 'min:0', 'max:11'], 'date_of_birth_is_estimated' => ['boolean'],
-            'marital_status' => ['nullable', Rule::enum(MaritalStatus::class)], 'nationality' => ['required', 'string', 'max:80'], 'nida_number' => ['nullable', 'string', 'max:40'], 'passport_number' => ['nullable', 'string', 'max:40'], 'primary_phone' => ['nullable', 'string', 'max:30', $validPhone], 'secondary_phone' => ['nullable', 'string', 'max:30', $validPhone], 'email' => ['nullable', 'email'], 'region' => ['nullable', 'string', 'max:80'], 'district' => ['nullable', 'string', 'max:80'], 'ward' => ['nullable', 'string', 'max:80'], 'street_or_village' => ['nullable', 'string', 'max:100'], 'physical_address' => ['nullable', 'string', 'max:1000'], 'occupation' => ['nullable', 'string', 'max:100'], 'blood_group' => ['nullable', 'string', 'max:10'], 'known_allergies' => ['nullable', 'string'], 'chronic_conditions' => ['nullable', 'string'], 'patient_status' => ['required', 'string'], 'profile_incomplete' => ['boolean'],
+            'marital_status' => ['nullable', Rule::enum(MaritalStatus::class)], 'nationality' => ['required', 'string', 'max:80'], 'nida_number' => ['nullable', 'string', 'max:40'], 'passport_number' => ['nullable', 'string', 'max:40'], 'primary_phone' => ['nullable', 'string', 'max:30', $validPhone], 'secondary_phone' => ['nullable', 'string', 'max:30', $validPhone], 'email' => ['nullable', 'email'], 'region' => ['nullable', 'string', 'max:80'], 'district' => ['nullable', 'string', 'max:80'], 'ward' => ['nullable', 'string', 'max:80'], 'street_or_village' => ['nullable', 'string', 'max:100'], 'physical_address' => ['nullable', 'string', 'max:1000'], 'occupation' => ['nullable', 'string', 'max:100'], 'blood_group' => ['nullable', 'string', Rule::in(array_keys(self::BLOOD_GROUPS))], 'known_allergies' => ['nullable', 'string'], 'chronic_conditions' => ['nullable', 'string'], 'patient_status' => ['required', 'string'], 'profile_incomplete' => ['boolean'],
         ];
     }
 

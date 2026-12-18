@@ -1,4 +1,4 @@
-{{-- Billing-only number-only registration: no patient details, one click, cash, OPD, consultation paid first. --}}
+{{-- Billing-only quick registration: patient name only, cash, OPD, consultation paid first. --}}
 <form wire:submit="quickSave" class="space-y-5">
     @if($errors->any())
         <div role="alert" class="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
@@ -7,7 +7,12 @@
         </div>
     @endif
 
-    <p class="text-sm text-slate-500 dark:text-slate-400">Mgonjwa atapewa namba ya leo (mf. <span class="font-semibold">{{ now()->format('dm') }}-047</span>) na ataitwa kwa namba hiyo. Hakuna taarifa binafsi zinazohitajika.</p>
+    <div>
+        <x-input-label for="quick-name" value="Jina la mgonjwa" />
+        <x-text-input id="quick-name" wire:model="quickName" placeholder="Mf. Asha Juma" autocomplete="off" autofocus class="mt-1 w-full text-base" />
+        <x-input-error :messages="$errors->get('quickName')" class="mt-1" />
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Jina tu linatosha. Mgonjwa ataitwa kwa jina hili na namba ya foleni.</p>
+    </div>
 
     @if($quickChargesConsultation)
     <div>
@@ -30,7 +35,7 @@
 
     <div class="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-700">
         <x-primary-button wire:loading.attr="disabled" wire:target="quickSave" class="w-full justify-center sm:w-auto">
-            <span wire:loading.remove wire:target="quickSave" class="inline-flex items-center gap-2"><x-lucide-ticket class="h-4 w-4" /> Sajili na toa namba</span>
+            <span wire:loading.remove wire:target="quickSave" class="inline-flex items-center gap-2"><x-lucide-ticket class="h-4 w-4" /> Sajili na toa tiketi</span>
             <span wire:loading wire:target="quickSave">Inasajili...</span>
         </x-primary-button>
     </div>

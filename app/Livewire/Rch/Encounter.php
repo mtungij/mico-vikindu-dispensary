@@ -155,6 +155,19 @@ class Encounter extends Component
         Notifier::success('Result reviewed.');
     }
 
+    public function selectMedicine(int $medicineId): void
+    {
+        Gate::authorize('prescriptions.create');
+        $this->medicine->medicine_id = Medicine::query()->forCurrentFacility()->where('is_active', true)->findOrFail($medicineId)->id;
+        $this->medicineSearch = '';
+        $this->resetErrorBag('medicine.medicine_id');
+    }
+
+    public function clearMedicine(): void
+    {
+        $this->medicine->medicine_id = null;
+    }
+
     public function addMedicine(RchWorkflowService $workflow, ClinicalEncounterService $services): void
     {
         Gate::authorize('prescriptions.create');
@@ -391,6 +404,7 @@ class Encounter extends Component
             'testOptions' => $testOptions,
             'results' => $results,
             'medicines' => $medicines,
+            'selectedMedicine' => $this->medicine->medicine_id ? Medicine::query()->forCurrentFacility()->with('dosageForm')->find($this->medicine->medicine_id) : null,
             'prescriptions' => $prescriptions,
             'rchCatalogue' => $rchCatalogue,
             'procedureOptions' => $procedureOptions,

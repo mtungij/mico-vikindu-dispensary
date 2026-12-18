@@ -178,14 +178,21 @@ class BillingOnlyReceptionTest extends TestCase
             ->call('create')
             ->assertSet('visit.destination_department_id', $this->opd->id)
             ->assertSet('visit.consultation_service_id', $this->consultation->id)
-            ->assertSee('Sajili na toa namba')
+            ->assertSee('Sajili na toa tiketi')
+            ->assertSee('Jina la mgonjwa')
             ->assertSee('Huduma (OPD)')
             ->assertDontSee('3. Mawasiliano')
             ->call('quickSave')
-            ->assertHasNoErrors();
+            ->assertHasErrors(['quickName'])
+            ->set('quickName', '  Asha   Juma  Mwita ')
+            ->call('quickSave')
+            ->assertHasNoErrors()
+            ->assertSet('quickName', '');
 
         $patient = Patient::query()->sole();
-        $this->assertSame(today()->format('dm').'-001', $patient->fullName());
+        $this->assertSame('Asha', $patient->first_name);
+        $this->assertSame('Juma Mwita', $patient->last_name);
+        $this->assertSame('Asha Juma Mwita', $patient->fullName());
         $this->assertSame(Gender::Unknown, $patient->gender);
         $this->assertSame('-', $patient->ageLabel());
         $this->assertTrue((bool) $patient->profile_incomplete);
@@ -215,6 +222,7 @@ class BillingOnlyReceptionTest extends TestCase
 
         Livewire::actingAs($receptionist)->test(PatientsIndex::class)
             ->call('create')
+            ->set('quickName', 'Baraka')
             ->call('quickSave')
             ->assertSet('showTicketModal', true)
             ->assertSet('ticketNextUrl', null)
@@ -236,7 +244,8 @@ class BillingOnlyReceptionTest extends TestCase
             ->assertSee($result['daily_number'])
             ->assertSee('size: 58mm auto', false)
             ->assertSee('Lipa TSh 2,000')
-            ->assertSee('Utaitwa kwa namba hii');
+            ->assertSee('NAMBA YAKO')
+            ->assertSee('Utaitwa kwa jina au namba ya foleni');
 
         // Unknown sizes fall back to 80mm.
         $this->get(route('reception.visits.ticket', ['visit' => $visit, 'paper' => 'A4']))
@@ -324,6 +333,23 @@ class BillingOnlyReceptionTest extends TestCase
         Livewire::actingAs($this->admin)->test(PatientsIndex::class)
             ->assertViewHas('genders', Gender::selectable());
         $this->assertNotContains(Gender::Unknown, Gender::selectable());
+    }
+
+    public function test_named_quick_registration_shows_the_name_on_the_ticket(): void
+    {
+        $this->billingOnly();
+        $this->actingAs($this->admin);
+        $visit = app(ReceptionWorkflowService::class)->registerNumberOnly($this->visitData(), $this->admin, 'Neema Mollel')['visit'];
+
+        $this->assertSame(1, $visit->daily_number);
+        $this->get(route('reception.visits.ticket', $visit))
+            ->assertOk()
+            ->assertSee('MGONJWA')
+            ->assertDontSee('NAMBA YAKO')
+            ->assertSee('Neema Mollel');
+
+        $this->expectException(ValidationException::class);
+        app(ReceptionWorkflowService::class)->registerNumberOnly($this->visitData(), $this->admin, 'x');
     }
 
     public function test_full_mode_keeps_the_wizard_and_rejects_the_short_form(): void

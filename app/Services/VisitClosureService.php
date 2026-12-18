@@ -384,6 +384,11 @@ class VisitClosureService
             $blockers[] = 'payment';
         }
 
+        // Billing-only visits track money only: an unpaid charge is the sole reason to stay open.
+        if (app(WorkflowModeService::class)->isBillingOnly($visit)) {
+            return $blockers;
+        }
+
         if (Prescription::query()
             ->where('visit_id', $visit->id)
             ->where('facility_id', $visit->facility_id)

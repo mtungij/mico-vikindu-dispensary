@@ -117,6 +117,11 @@ class BillingWorkflowService
             return false;
         }
 
+        // Billing-only: once the doctor has seen the patient, a payment settles charges, it never sends them back.
+        if (app(WorkflowModeService::class)->isBillingOnly($visit) && $visit->clinicalEncounters()->exists()) {
+            return false;
+        }
+
         $billingDepartmentId = Department::query()
             ->where('facility_id', $visit->facility_id)
             ->where('code', 'BIL')

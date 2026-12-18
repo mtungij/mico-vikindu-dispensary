@@ -27,15 +27,17 @@
         <div class="facility">{{ $facility?->name }}</div>
         @if($facility?->phone_primary)<div class="muted">{{ $facility->phone_primary }}</div>@endif
         <div class="rule"></div>
-        <div class="label">NAMBA YAKO</div>
-        <div class="number">{{ $visit->patient?->fullName() }}</div>
+        @php($numberIsName = $visit->daily_number !== null && $visit->patient?->first_name === $visit->registered_at?->format('dm').'-'.str_pad((string) $visit->daily_number, 3, '0', STR_PAD_LEFT))
+        <div class="label">{{ $numberIsName ? 'NAMBA YAKO' : 'MGONJWA' }}</div>
+        <div class="number" style="{{ $numberIsName ? '' : 'font-size: '.($paper === '58' ? '20px' : '26px').'; overflow-wrap: anywhere;' }}">{{ $visit->patient?->fullName() }}</div>
+        @if($visit->currentQueue?->queue_number)<div class="label">Namba ya foleni: <strong>{{ $visit->currentQueue->queue_number }}</strong></div>@endif
         <div class="rule"></div>
         <div class="row"><span>Huduma</span><span>{{ $visit->consultationService?->name ?? $visit->destinationDepartment?->name }}</span></div>
         <div class="row"><span>Tarehe</span><span>{{ $visit->registered_at?->format('d/m/Y H:i') }}</span></div>
         @if($paymentLabel)<div class="row"><span>Malipo</span><span>{{ $paymentLabel }}</span></div>@endif
         <div class="row"><span>Visit</span><span>{{ $visit->visit_number }}</span></div>
         <div class="rule"></div>
-        <div class="note">Tunza tiketi hii. Utaitwa kwa namba hii.</div>
+        <div class="note">Tunza tiketi hii. Utaitwa kwa jina au namba ya foleni.</div>
     </div>
 </body>
 </html>

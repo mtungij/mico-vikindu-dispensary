@@ -183,15 +183,7 @@
             @if ($open)
                 @can('prescriptions.create')
                     <form wire:submit="addMedicine" class="grid gap-3 sm:grid-cols-2">
-                        <label>Search the medicine catalogue <x-text-input class="w-full" wire:model.live.debounce.300ms="medicineSearch" /></label>
-                        <label>Medicine
-                            <x-select-input class="w-full" wire:model="medicine.medicine_id" required>
-                                <option value="">Select medicine</option>
-                                @foreach ($medicines as $option)
-                                    <option value="{{ $option->id }}">{{ $option->name }} {{ $option->strength }}</option>
-                                @endforeach
-                            </x-select-input>
-                        </label>
+                        <x-medicine-picker class="sm:col-span-2" :medicines="$medicines" :selected="$selectedMedicine" :search="$medicineSearch" error-key="medicine.medicine_id" />
                         <label>Dose and unit <x-text-input class="w-full" wire:model="medicine.dose" required /></label>
                         <label>Route
                             <x-select-input class="w-full" wire:model="medicine.route" required>

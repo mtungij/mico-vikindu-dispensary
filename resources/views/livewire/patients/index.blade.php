@@ -80,7 +80,7 @@
                     @endif
                     <div class="border-t border-slate-200 pt-3 dark:border-slate-700">
                         <p class="mb-2 text-sm font-semibold">Au anza rekodi mpya</p>
-                        <div class="grid gap-3 md:grid-cols-3"><x-text-input wire:model="personal.first_name" placeholder="First name" /><x-text-input wire:model="personal.last_name" placeholder="Last name" /><x-text-input wire:model="personal.primary_phone" placeholder="Phone" /></div>
+                        <div class="grid gap-3 md:grid-cols-3"><x-text-input wire:model="personal.first_name" placeholder="First name" /><x-text-input wire:model="personal.last_name" placeholder="Last name" /><x-text-input wire:model="personal.primary_phone" placeholder="Simu (si lazima)" /></div>
                         <x-input-error :messages="$errors->get('personal.primary_phone')" class="mt-2" />
                         <x-secondary-button type="button" wire:click="searchDuplicates" class="mt-3"><x-lucide-search class="h-4 w-4" /> Kagua duplicate</x-secondary-button>
                         <x-input-error :messages="$errors->get('duplicate')" class="mt-2" />
@@ -90,11 +90,11 @@
             @endif
 
             @if($step === 2)
-                <div class="grid gap-4 md:grid-cols-3"><div><x-input-label value="First name" /><x-text-input wire:model="personal.first_name" /></div><div><x-input-label value="Middle" /><x-text-input wire:model="personal.middle_name" /></div><div><x-input-label value="Last name" /><x-text-input wire:model="personal.last_name" /></div><div><x-input-label value="Gender" /><x-select-input wire:model="personal.gender"><option value="">Chagua</option>@foreach($genders as $g)<option value="{{ $g->value }}">{{ $g->label() }}</option>@endforeach</x-select-input></div><div><x-input-label value="DOB" /><x-text-input type="date" wire:model="personal.date_of_birth" /></div><div><x-input-label value="Age years" /><x-text-input type="number" wire:model="personal.age_years" /></div><div><x-input-label value="NIDA" /><x-text-input wire:model="personal.nida_number" /></div><div><x-input-label value="Blood group" /><x-text-input wire:model="personal.blood_group" /></div><div><x-input-label value="Occupation" /><x-text-input wire:model="personal.occupation" /></div></div>
+                <div class="grid gap-4 md:grid-cols-3"><div><x-input-label value="First name" /><x-text-input wire:model="personal.first_name" /></div><div><x-input-label value="Middle" /><x-text-input wire:model="personal.middle_name" /></div><div><x-input-label value="Last name" /><x-text-input wire:model="personal.last_name" /></div><div><x-input-label value="Gender" /><x-select-input wire:model="personal.gender"><option value="">Chagua</option>@foreach($genders as $g)<option value="{{ $g->value }}">{{ $g->label() }}</option>@endforeach</x-select-input></div><div><x-input-label value="DOB" /><x-text-input type="date" wire:model="personal.date_of_birth" /></div><div><x-input-label value="Umri (kama hakuna DOB)" /><div class="grid grid-cols-2 gap-2"><label class="block text-xs text-slate-500">Miaka<x-text-input type="number" min="0" max="130" wire:model="personal.age_years" placeholder="0" /></label><label class="block text-xs text-slate-500">Miezi<x-text-input type="number" min="0" max="11" wire:model="personal.age_months" placeholder="0" /></label></div><x-input-error :messages="$errors->get('personal.age_years')" class="mt-1" /><x-input-error :messages="$errors->get('personal.age_months')" class="mt-1" /></div><div><x-input-label value="NIDA" /><x-text-input wire:model="personal.nida_number" /></div><div><x-input-label value="Blood group" /><x-select-input wire:model="personal.blood_group">@foreach(\App\Livewire\Forms\PatientPersonalForm::BLOOD_GROUPS as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</x-select-input><x-input-error :messages="$errors->get('personal.blood_group')" class="mt-1" /></div><div><x-input-label value="Occupation" /><x-text-input wire:model="personal.occupation" /></div></div>
             @endif
 
             @if($step === 3)
-                <div class="grid gap-4 md:grid-cols-3"><div><x-input-label value="Phone" /><x-text-input wire:model="personal.primary_phone" /></div><div><x-input-label value="Email" /><x-text-input wire:model="personal.email" /></div><div><x-input-label value="Region" /><x-text-input wire:model="personal.region" /></div><div><x-input-label value="District" /><x-text-input wire:model="personal.district" /></div><div><x-input-label value="Ward" /><x-text-input wire:model="personal.ward" /></div><div><x-input-label value="Address" /><x-text-input wire:model="personal.physical_address" /></div></div>
+                <div class="grid gap-4 md:grid-cols-3"><div><x-input-label value="Phone (si lazima)" /><x-text-input wire:model="personal.primary_phone" placeholder="Mfano 0712345678" /><x-input-error :messages="$errors->get('personal.primary_phone')" class="mt-1" /></div><div><x-input-label value="Email" /><x-text-input wire:model="personal.email" /></div><div><x-input-label value="Region" /><x-text-input wire:model="personal.region" /></div><div><x-input-label value="District" /><x-text-input wire:model="personal.district" /></div><div><x-input-label value="Ward" /><x-text-input wire:model="personal.ward" /></div><div><x-input-label value="Address" /><x-text-input wire:model="personal.physical_address" /></div></div>
             @endif
 
             @if($step === 4)
@@ -147,8 +147,9 @@
                 class="space-y-5"
             >
                 <div class="rounded-lg border-2 border-dashed border-slate-300 p-5 text-center dark:border-slate-600">
-                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Namba ya mgonjwa</p>
-                    <p class="mt-1 text-4xl font-extrabold tracking-wide text-slate-900 dark:text-slate-100">{{ $ticketVisit->patient?->fullName() }}</p>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Mgonjwa</p>
+                    <p class="mt-1 break-words text-3xl font-extrabold tracking-wide text-slate-900 dark:text-slate-100">{{ $ticketVisit->patient?->fullName() }}</p>
+                    @if($ticketVisit->currentQueue?->queue_number)<p class="mt-1 text-sm font-semibold text-primary">Namba ya foleni: {{ $ticketVisit->currentQueue->queue_number }}</p>@endif
                     <p class="mt-2 text-sm text-slate-500">{{ $ticketVisit->consultationService?->name }} · {{ $ticketVisit->registered_at?->format('d/m/Y H:i') }}</p>
                     @if((float) ($ticketVisit->invoice?->balance_amount ?? 0) > 0)
                         <p class="mt-1 text-sm font-semibold text-amber-700 dark:text-amber-300">Lipa TSh {{ number_format((float) $ticketVisit->invoice->balance_amount) }}</p>

@@ -241,6 +241,9 @@ class Step5FoundationTest extends TestCase
             ->set('personal.last_name', 'Kibaha')
             ->set('personal.gender', 'female')
             ->set('personal.age_years', 30)
+            ->set('personal.primary_phone', '')
+            ->assertSee('Simu (si lazima)')
+            ->set('personal.blood_group', 'AB+')
             ->set('payer.payer_type', 'cash')
             ->set('visit.visit_type', 'new_patient')
             ->set('visit.destination_department_id', $department->id)
@@ -253,6 +256,8 @@ class Step5FoundationTest extends TestCase
             ->assertHasNoErrors();
 
         $patient = Patient::query()->sole();
+        $this->assertSame('AB+', $patient->blood_group);
+        $this->assertNull($patient->primary_phone);
         $visit = Visit::query()->where('patient_id', $patient->id)->sole();
         $invoice = $visit->invoice()->sole();
 
@@ -1244,6 +1249,31 @@ class Step5FoundationTest extends TestCase
 
         $this->actingAs($admin)->get(route('reports.patients.export'))->assertOk()->assertHeader('content-disposition');
         $this->actingAs($admin)->get(route('reports.reception.export'))->assertOk()->assertHeader('content-disposition');
+    }
+
+    public function test_age_in_years_and_months_estimates_birth_date_and_shows_months_for_young_children(): void
+    {
+        $admin = $this->bootstrappedFacility();
+        $service = app(\App\Services\PatientService::class);
+        $base = ['last_name' => 'Mtoto', 'gender' => 'female', 'patient_status' => 'active'];
+
+        $toddler = $service->createPatient([...$base, 'first_name' => 'Toddler', 'age_years' => 1, 'age_months' => 5], $admin);
+        $baby = $service->createPatient([...$base, 'first_name' => 'Baby', 'age_years' => null, 'age_months' => 5], $admin);
+        $adult = $service->createPatient([...$base, 'first_name' => 'Adult', 'age_years' => 30, 'age_months' => null], $admin);
+
+        $this->assertSame(today()->subYears(1)->subMonths(5)->toDateString(), $toddler->date_of_birth->toDateString());
+        $this->assertTrue($toddler->date_of_birth_is_estimated);
+        $this->assertSame('1 yrs 5 mo', $toddler->ageLabel());
+        $this->assertSame('5 mo', $baby->ageLabel());
+        $this->assertSame('30 yrs', $adult->ageLabel());
+
+        Livewire::actingAs($admin)->test(PatientsIndex::class)
+            ->call('create')->set('step', 2)
+            ->assertSee('Miezi')
+            ->set('personal.age_months', 12)
+            ->set('personal.first_name', 'X')->set('personal.last_name', 'Y')->set('personal.gender', 'male')
+            ->call('nextStep')
+            ->assertHasErrors(['personal.age_months']);
     }
 
     private function bootstrappedFacility(): User

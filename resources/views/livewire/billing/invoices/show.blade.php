@@ -112,9 +112,17 @@
         <h3 class="font-semibold">Payments and Receipts</h3>
         <div class="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
             @forelse($invoice->payments as $payment)
-                <div class="flex justify-between py-3 text-sm">
-                    <span>{{ $payment->payment_number }} - {{ $payment->method?->name }}</span>
-                    <span>{{ number_format($payment->amount, 2) }}</span>
+                @php
+                    $paymentReceipt = $invoice->receipts->firstWhere('payment_id', $payment->id);
+                @endphp
+                <div class="flex items-center justify-between gap-3 py-3 text-sm">
+                    <span class="min-w-0">{{ $payment->payment_number }} - {{ $payment->method?->name }}@if($paymentReceipt)<span class="block text-xs text-slate-500">{{ $paymentReceipt->receipt_number }}</span>@endif</span>
+                    <span class="flex items-center gap-3">
+                        <span class="tabular-nums">{{ number_format($payment->amount, 2) }}</span>
+                        @if($paymentReceipt && auth()->user()?->can('print', $paymentReceipt))
+                            <a href="{{ route('billing.receipts.print', $paymentReceipt) }}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><x-lucide-printer class="h-3.5 w-3.5" /> Risiti</a>
+                        @endif
+                    </span>
                 </div>
             @empty
                 <p class="py-6 text-sm text-slate-500">Hakuna malipo.</p>
@@ -122,9 +130,46 @@
         </div>
     </x-card>
 
+    @php
+        $receiptToPrint = ($receiptToPrintId ?? null) ? $invoice->receipts->firstWhere('id', $receiptToPrintId) : null;
+    @endphp
+    @if($receiptToPrint)
+        <x-modal :show="true" title="Print risiti" close="closeReceiptModal" maxWidth="md">
+            <div
+                x-data="{
+                    paper: (() => { try { return localStorage.getItem('ticketPaper') || '80'; } catch (e) { return '80'; } })(),
+                    choose(size) { this.paper = size; try { localStorage.setItem('ticketPaper', size); } catch (e) {} },
+                    print() { window.open(@js(route('billing.receipts.print', $receiptToPrint)) + '?paper=' + this.paper, 'payment-receipt', 'width=420,height=720'); },
+                }"
+                class="space-y-5"
+            >
+                <div class="rounded-lg border-2 border-dashed border-emerald-300 p-5 text-center dark:border-emerald-800">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Malipo yamepokelewa</p>
+                    <p class="mt-1 text-3xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">TSh {{ number_format((float) $receiptToPrint->amount, 2) }}</p>
+                    <p class="mt-2 text-sm text-slate-500">{{ $receiptToPrint->receipt_number }} · {{ $invoice->patient?->fullName() }}</p>
+                    <p class="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">Mpe mgonjwa risiti hii aipeleke Maabara au Famasi.</p>
+                </div>
+                <div>
+                    <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Ukubwa wa karatasi ya printer</p>
+                    <div class="mt-2 grid grid-cols-2 gap-3">
+                        @foreach(['80' => '80mm', '58' => '58mm'] as $size => $label)
+                            <button type="button" x-on:click="choose('{{ $size }}')"
+                                :class="paper === '{{ $size }}' ? 'border-primary bg-primary/5 text-primary' : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-200'"
+                                class="rounded-lg border-2 px-4 py-3 text-sm font-semibold">{{ $label }}</button>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-between">
+                    <x-secondary-button type="button" wire:click="closeReceiptModal">Funga</x-secondary-button>
+                    <x-primary-button type="button" x-on:click="print()"><x-lucide-printer class="h-4 w-4" /> Print risiti</x-primary-button>
+                </div>
+            </div>
+        </x-modal>
+    @endif
+
     @if($showPaymentModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
-            <div class="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-md bg-white p-5 shadow-xl dark:bg-card-dark">
+            <div class="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-md bg-white p-5 shadow-xl dark:bg-card-dark">
                 <div class="mb-4 flex items-center justify-between gap-3">
                     <h3 class="font-semibold">Receive Payment</h3>
                     <button type="button" wire:click="closePaymentModal" class="rounded-md p-2 hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -144,42 +189,76 @@
                         <div><span class="block text-xs text-slate-500">Remaining balance</span><strong>{{ number_format(max(0, (float) $invoice->balance_amount - (float) $amount), 2) }}</strong></div>
                     </div>
 
-                    <div class="overflow-x-auto">
-                        <p class="mb-2 text-sm">Chagua huduma zinazolipiwa sasa. Unselected items remain awaiting payment.</p>
-                        <table class="min-w-full text-left text-sm">
-                            <thead><tr><th>Service / Select</th><th>Patient total</th><th>Previously paid</th><th>Outstanding</th><th>Pay now (TSh)</th></tr></thead>
-                            <tbody>
-                            @foreach($invoice->items->groupBy('item_type') as $type => $items)
-                                <tr><th colspan="5" class="pt-3 text-xs uppercase text-slate-500">{{ str_replace('_', ' ', $type) }}</th></tr>
+                    <div>
+                        <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                            <p class="text-sm font-semibold">Chagua huduma zinazolipiwa sasa</p>
+                            <p class="text-xs text-slate-500">Zisizochaguliwa zinabaki zikisubiri malipo.</p>
+                        </div>
+                        <div class="space-y-4">
+                        @foreach($invoice->items->groupBy('item_type') as $type => $items)
+                            <section>
+                                <h4 class="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{{ str_replace('_', ' ', $type) }}</h4>
+                                <div class="divide-y divide-slate-200 overflow-hidden rounded-md border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
                                 @foreach($items as $item)
                                     @php
                                         $outstanding = max(0, (float) $item->patient_amount - (float) $item->paid_amount);
                                         $inactive = in_array($item->status, ['cancelled', 'reversed', 'non_billable'], true);
                                         $selected = in_array((string) $item->id, array_map('strval', $selectedItems), true);
+                                        $statusLabel = $inactive ? ucfirst($item->status) : ($outstanding <= 0 ? 'PAID / CLEARED' : ((float) $item->paid_amount > 0 ? 'PARTIALLY PAID' : 'UNPAID'));
+                                        $statusClass = $inactive ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' : ($outstanding <= 0 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : ((float) $item->paid_amount > 0 ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'));
+                                        $rx = $item->prescriptionItem;
+                                        $directions = $rx ? collect([
+                                            $rx->dose,
+                                            \App\Support\MedicationDirections::displayFrequency($rx->frequency),
+                                            match ($rx->duration_unit) {
+                                                'until_finished' => 'Until finished',
+                                                'single_dose' => 'Single dose',
+                                                default => filled($rx->duration_value) ? $rx->duration_value.' '.$rx->duration_unit : null,
+                                            },
+                                            \App\Support\MedicationDirections::displayRoute($rx->route),
+                                        ])->filter()->join(' · ') : null;
                                     @endphp
-                                    <tr wire:key="payment-item-{{ $item->id }}" class="border-b border-slate-200">
-                                        <td class="py-2"><label class="flex items-center gap-2"><input type="checkbox" wire:model.live="selectedItems" value="{{ $item->id }}" @disabled($inactive || $outstanding <= 0)><span>{{ $item->description }}<span class="block text-xs text-slate-500">{{ $inactive ? ucfirst($item->status) : ($outstanding <= 0 ? 'PAID / CLEARED' : ((float) $item->paid_amount > 0 ? 'PARTIALLY PAID' : 'UNPAID')) }}</span></span></label>@if($item->prescriptionItem)<x-medication-directions :item="$item->prescriptionItem" />@endif</td>
-                                        <td>{{ number_format($item->patient_amount, 2) }}</td>
-                                        <td>{{ number_format($item->paid_amount, 2) }}</td>
-                                        <td>{{ number_format($outstanding, 2) }}</td>
-                                        <td class="py-2">
-                                            @if(! $inactive && $outstanding > 0)
-                                                <input aria-label="Pay now for {{ $item->description }}" type="number" min="0.01" max="{{ $outstanding }}" step="0.01" wire:model.live.debounce.300ms="itemAmounts.{{ $item->id }}" @disabled(! $selected) class="w-32 rounded border-slate-300 dark:bg-slate-900">
-                                                @if($item->prescriptionItem)
-                                                    <label class="mt-1 block text-xs">Or medicine quantity to pay for
-                                                        <input type="number" min="{{ $item->prescriptionItem->medicine?->dispensingUnit?->decimal_allowed ? '0.001' : '1' }}" step="{{ $item->prescriptionItem->medicine?->dispensingUnit?->decimal_allowed ? '0.001' : '1' }}" wire:model.live.debounce.300ms="medicineQuantities.{{ $item->id }}" @disabled(! $selected) class="w-24 rounded border-slate-300 dark:bg-slate-900">
-                                                    </label>
+                                    <div wire:key="payment-item-{{ $item->id }}" @class(['grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start', 'bg-primary/5' => $selected])>
+                                        <label class="flex min-w-0 items-start gap-3">
+                                            <input type="checkbox" wire:model.live="selectedItems" value="{{ $item->id }}" @disabled($inactive || $outstanding <= 0) class="mt-1 h-4 w-4 shrink-0 rounded border-slate-300">
+                                            <span class="min-w-0">
+                                                <span class="flex flex-wrap items-center gap-2">
+                                                    <span class="font-medium [overflow-wrap:anywhere]">{{ $item->description }}</span>
+                                                    <span class="rounded px-1.5 py-0.5 text-[11px] font-semibold {{ $statusClass }}">{{ $statusLabel }}</span>
+                                                </span>
+                                                @if($rx)
+                                                    @if($directions)<span class="mt-0.5 block text-xs text-slate-500">{{ $directions }}</span>@endif
+                                                    <span class="block text-xs text-slate-500">Idadi: {{ rtrim(rtrim(number_format((float) $rx->quantity, 3, '.', ''), '0'), '.') }} {{ \App\Support\MedicationDirections::quantityUnit($rx->medicine, (float) $rx->quantity) }}@if((float) $rx->dispensed_quantity > 0) · Imetolewa: {{ rtrim(rtrim(number_format((float) $rx->dispensed_quantity, 3, '.', ''), '0'), '.') }}@endif</span>
+                                                    @if(filled($rx->instructions))<span class="block text-xs italic text-slate-500 [overflow-wrap:anywhere]">{{ \Illuminate\Support\Str::limit($rx->instructions, 120) }}</span>@endif
                                                 @endif
-                                            @else
-                                                {{ $inactive ? '—' : 'PAID / CLEARED' }}
+                                            </span>
+                                        </label>
+                                        <div class="flex flex-wrap items-end gap-x-4 gap-y-2 pl-7 text-sm sm:justify-end sm:pl-0">
+                                            <dl class="flex gap-4 text-right">
+                                                <div><dt class="text-[11px] text-slate-500">Jumla</dt><dd class="tabular-nums">{{ number_format($item->patient_amount, 2) }}</dd></div>
+                                                <div><dt class="text-[11px] text-slate-500">Imelipwa</dt><dd class="tabular-nums">{{ number_format($item->paid_amount, 2) }}</dd></div>
+                                                <div><dt class="text-[11px] text-slate-500">Inadaiwa</dt><dd class="font-semibold tabular-nums">{{ number_format($outstanding, 2) }}</dd></div>
+                                            </dl>
+                                            @if(! $inactive && $outstanding > 0)
+                                                <div class="flex items-end gap-2">
+                                                    <label class="block text-[11px] text-slate-500">Lipa sasa (TSh)
+                                                        <input aria-label="Pay now for {{ $item->description }}" type="number" min="0.01" max="{{ $outstanding }}" step="0.01" wire:model.live.debounce.300ms="itemAmounts.{{ $item->id }}" @disabled(! $selected) class="mt-0.5 block w-28 rounded-md border border-slate-300 px-2 py-1 text-sm tabular-nums disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800">
+                                                    </label>
+                                                    @if($rx)
+                                                        <label class="block text-[11px] text-slate-500">au idadi
+                                                            <input type="number" min="{{ $rx->medicine?->dispensingUnit?->decimal_allowed ? '0.001' : '1' }}" step="{{ $rx->medicine?->dispensingUnit?->decimal_allowed ? '0.001' : '1' }}" wire:model.live.debounce.300ms="medicineQuantities.{{ $item->id }}" @disabled(! $selected) class="mt-0.5 block w-20 rounded-md border border-slate-300 px-2 py-1 text-sm tabular-nums disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800">
+                                                        </label>
+                                                    @endif
+                                                </div>
                                             @endif
-                                        </td>
-                                    </tr>
+                                        </div>
+                                    </div>
                                 @endforeach
-                            @endforeach
-                            </tbody>
-                        </table>
-                        <p class="mt-3 font-semibold">Selected total: TSh {{ number_format($this->selectedTotal(), 2) }}</p>
+                                </div>
+                            </section>
+                        @endforeach
+                        </div>
+                        <p class="mt-3 text-right font-semibold">Jumla uliyochagua: TSh {{ number_format($this->selectedTotal(), 2) }}</p>
                         @error('allocations') <p role="alert" class="text-sm text-red-600">{{ $message }}</p> @enderror
                     </div>
 

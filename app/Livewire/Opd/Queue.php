@@ -7,7 +7,9 @@ use App\Models\Visit;
 use App\Services\ClinicalEncounterService;
 use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -15,11 +17,37 @@ class Queue extends Component
 {
     use WithPagination;
 
+    /** Summary cards; each filters the list to these visit statuses. */
+    public const STAGES = [
+        'waiting' => ['label' => 'Wanasubiri daktari', 'statuses' => [VisitStatus::AwaitingDepartment, VisitStatus::InQueue]],
+        'consulting' => ['label' => 'Wako na daktari', 'statuses' => [VisitStatus::InProgress, VisitStatus::InConsultation]],
+        'review' => ['label' => 'Majibu ya kupitia', 'statuses' => [VisitStatus::AwaitingDoctorReview]],
+    ];
+
+    #[Url(as: 'q')]
     public string $search = '';
 
+    #[Url]
     public string $priority = '';
 
+    #[Url(as: 'payer')]
     public string $payerType = '';
+
+    #[Url]
+    public string $stage = '';
+
+    public function setStage(string $stage): void
+    {
+        $this->stage = $this->stage === $stage || ! array_key_exists($stage, self::STAGES) ? '' : $stage;
+        $this->resetPage();
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['search', 'priority', 'payerType'], true)) {
+            $this->resetPage();
+        }
+    }
 
     public function mount(): void
     {
@@ -38,24 +66,44 @@ class Queue extends Component
 
     public function render(): View
     {
-        $visits = Visit::query()->forCurrentFacility()->with([
+        $statusCounts = $this->baseQuery()->selectRaw('visit_status, COUNT(*) as total')->groupBy('visit_status')->pluck('total', 'visit_status');
+        $stageCounts = collect(self::STAGES)->map(fn ($stage) => collect($stage['statuses'])->sum(fn (VisitStatus $status) => (int) ($statusCounts[$status->value] ?? 0)));
+
+        $visits = $this->baseQuery()->with([
             'patient',
             'currentQueue',
             'latestCompletedTriageAssessment.clinicalAlerts',
             'activeClinicalEncounter',
             'invoice',
         ])
-            ->whereHas('currentDepartment', fn ($query) => $query->where('code', 'OPD'))
-            ->whereIn('visit_status', [VisitStatus::AwaitingDepartment->value, VisitStatus::InQueue->value, VisitStatus::InProgress->value, VisitStatus::InConsultation->value, VisitStatus::AwaitingDoctorReview->value])
-            ->when($this->priority, fn ($q) => $q->where('priority', $this->priority))
-            ->when($this->payerType, fn ($q) => $q->where('payer_type', $this->payerType))
-            ->when($this->search, fn ($q) => $q->whereHas('patient', fn ($p) => $p->where('first_name', 'like', "%{$this->search}%")->orWhere('last_name', 'like', "%{$this->search}%")->orWhere('patient_number', 'like', "%{$this->search}%")))
+            ->when($this->stage !== '', fn ($query) => $query->whereIn('visit_status', array_map(fn (VisitStatus $status) => $status->value, self::STAGES[$this->stage]['statuses'])))
             ->orderByRaw("case priority when 'emergency' then 1 when 'urgent' then 2 else 3 end")
             ->oldest('registered_at')
             ->paginate(10);
 
         return view('livewire.opd.queue', [
             'visits' => $visits,
+            'stageCounts' => $stageCounts,
+            'emergencyCount' => $this->baseQuery()->where('priority', 'emergency')->count(),
         ])->layout('components.layouts.app', ['title' => 'Foleni ya OPD', 'description' => 'Wagonjwa wanaosubiri consultation.']);
+    }
+
+    private function baseQuery(): Builder
+    {
+        $search = trim($this->search);
+        $statuses = collect(self::STAGES)->flatMap(fn ($stage) => $stage['statuses'])->map(fn (VisitStatus $status) => $status->value)->all();
+
+        return Visit::query()->forCurrentFacility()
+            ->whereHas('currentDepartment', fn ($query) => $query->where('code', 'OPD'))
+            ->whereIn('visit_status', $statuses)
+            ->when($this->priority !== '', fn ($query) => $query->where('priority', $this->priority))
+            ->when($this->payerType !== '', fn ($query) => $query->where('payer_type', $this->payerType))
+            ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
+                ->where('visit_number', 'like', "%{$search}%")
+                ->orWhereHas('currentQueue', fn ($queue) => $queue->where('queue_number', 'like', "%{$search}%"))
+                ->orWhereHas('patient', fn ($patient) => $patient->where('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%")
+                    ->orWhere('patient_number', 'like', "%{$search}%")
+                    ->orWhere('primary_phone', 'like', "%{$search}%"))));
     }
 }

@@ -233,6 +233,31 @@ class BillingOnlyConsultationTest extends TestCase
             ->assertSet('receiptToPrintId', null);
     }
 
+    public function test_receipt_groups_paid_services_and_prints_a_slip_for_each_department(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $this->pay($invoice, (int) $invoice->refresh()->balance_amount);
+        $receipt = $invoice->receipts()->sole();
+
+        $this->get(route('billing.receipts.print', $receipt))
+            ->assertOk()
+            ->assertSeeTextInOrder(['RISITI YA MALIPO', 'Maabara', 'Malaria RDT', 'Jumla Maabara', 'Famasi (Dawa)', 'Amoxicillin', 'Jumla Famasi (Dawa)', 'Remaining balance'])
+            ->assertSeeTextInOrder(['RISITI YA MAABARA', 'Malaria RDT', 'IMELIPWA', 'Kipande hiki kibaki Maabara.'])
+            ->assertSeeTextInOrder(['RISITI YA FAMASI', 'Amoxicillin', 'IMELIPWA', 'Kipande hiki kibaki Famasi.'])
+            ->assertDontSeeText('RISITI YA PROCEDURE')
+            ->assertSee('page-break-before: always', false);
+
+        // Cashier can switch the tear-off slips off and print only the patient copy.
+        $this->get(route('billing.receipts.print', ['receipt' => $receipt, 'split' => '0']))
+            ->assertOk()
+            ->assertSeeText('Jumla Famasi (Dawa)')
+            ->assertDontSeeText('RISITI YA MAABARA')
+            ->assertDontSeeText('RISITI YA FAMASI');
+    }
+
     public function test_billing_dashboard_filters_by_period_service_type_and_opens_card_lists(): void
     {
         $this->billingOnly();

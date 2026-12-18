@@ -139,7 +139,9 @@
                 x-data="{
                     paper: (() => { try { return localStorage.getItem('ticketPaper') || '80'; } catch (e) { return '80'; } })(),
                     choose(size) { this.paper = size; try { localStorage.setItem('ticketPaper', size); } catch (e) {} },
-                    print() { window.open(@js(route('billing.receipts.print', $receiptToPrint)) + '?paper=' + this.paper, 'payment-receipt', 'width=420,height=720'); },
+                    split: (() => { try { return localStorage.getItem('receiptSplit') !== '0'; } catch (e) { return true; } })(),
+                    toggleSplit() { this.split = ! this.split; try { localStorage.setItem('receiptSplit', this.split ? '1' : '0'); } catch (e) {} },
+                    print() { window.open(@js(route('billing.receipts.print', $receiptToPrint)) + '?paper=' + this.paper + '&split=' + (this.split ? '1' : '0'), 'payment-receipt', 'width=420,height=720'); },
                 }"
                 class="space-y-5"
             >
@@ -147,7 +149,7 @@
                     <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Malipo yamepokelewa</p>
                     <p class="mt-1 text-3xl font-extrabold tabular-nums text-slate-900 dark:text-slate-100">TSh {{ number_format((float) $receiptToPrint->amount, 2) }}</p>
                     <p class="mt-2 text-sm text-slate-500">{{ $receiptToPrint->receipt_number }} · {{ $invoice->patient?->fullName() }}</p>
-                    <p class="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">Mpe mgonjwa risiti hii aipeleke Maabara au Famasi.</p>
+                    <p class="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">Mpe mgonjwa risiti hii aipeleke Maabara, Famasi au Procedure.</p>
                 </div>
                 <div>
                     <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Ukubwa wa karatasi ya printer</p>
@@ -159,6 +161,13 @@
                         @endforeach
                     </div>
                 </div>
+                <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary" :checked="split" x-on:change="toggleSplit()">
+                    <span class="text-sm">
+                        <span class="block font-medium text-slate-800 dark:text-slate-100">Gawanya risiti kwa idara</span>
+                        <span class="block text-xs text-slate-500">Kipande tofauti cha Maabara, Famasi na Procedure, kila idara ibaki na chake.</span>
+                    </span>
+                </label>
                 <div class="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-between">
                     <x-secondary-button type="button" wire:click="closeReceiptModal">Funga</x-secondary-button>
                     <x-primary-button type="button" x-on:click="print()"><x-lucide-printer class="h-4 w-4" /> Print risiti</x-primary-button>

@@ -15,11 +15,14 @@ use Illuminate\View\View;
  */
 class ReceiptPrintController extends Controller
 {
-    /** Where the patient takes the receipt, by invoice item type. */
-    private const NEXT_STEPS = [
-        'laboratory_test' => 'Peleka risiti hii Maabara upimwe.',
-        'medicine' => 'Peleka risiti hii Famasi uchukue dawa.',
-        'procedure' => 'Peleka risiti hii kwa huduma ya procedure.',
+    /**
+     * Departments that keep their own slip, by invoice item type:
+     * [section name, slip title, note on the patient copy, note on the slip].
+     */
+    public const SECTIONS = [
+        'laboratory_test' => ['Maabara', 'RISITI YA MAABARA', 'Peleka risiti hii Maabara upimwe.', 'Kipande hiki kibaki Maabara.'],
+        'procedure' => ['Procedure', 'RISITI YA PROCEDURE', 'Peleka risiti hii kwa huduma ya procedure.', 'Kipande hiki kibaki kwa mtoa huduma ya procedure.'],
+        'medicine' => ['Famasi (Dawa)', 'RISITI YA FAMASI', 'Peleka risiti hii Famasi uchukue dawa.', 'Kipande hiki kibaki Famasi.'],
     ];
 
     public function __invoke(Request $request, Receipt $receipt): View
@@ -38,12 +41,30 @@ class ReceiptPrintController extends Controller
             ->filter(fn ($line) => $line['item'] !== null)
             ->values();
 
+        // Patient copy lists every paid line grouped by department; each department
+        // with its own slip gets a separate tear-off page it can keep.
+        $sections = $paidItems
+            ->groupBy(fn ($line) => array_key_exists($line['item']->item_type, self::SECTIONS) ? $line['item']->item_type : 'other')
+            ->sortBy(fn ($lines, $type) => array_search($type, [...array_keys(self::SECTIONS), 'other'], true))
+            ->map(fn ($lines, $type) => [
+                'type' => $type,
+                'name' => self::SECTIONS[$type][0] ?? 'Huduma nyingine',
+                'slip_title' => self::SECTIONS[$type][1] ?? null,
+                'note' => self::SECTIONS[$type][2] ?? null,
+                'slip_note' => self::SECTIONS[$type][3] ?? null,
+                'lines' => $lines->values(),
+                'total' => (float) $lines->sum('amount'),
+            ])
+            ->values();
+        $split = $request->query('split', '1') !== '0';
+
         return view('billing.print.receipt', [
             'receipt' => $receipt,
             'facility' => currentFacility(),
             'paper' => $paper,
-            'paidItems' => $paidItems,
-            'nextSteps' => $paidItems->map(fn ($line) => self::NEXT_STEPS[$line['item']->item_type] ?? null)->filter()->unique()->values(),
+            'sections' => $sections,
+            'slips' => $split ? $sections->filter(fn ($section) => $section['slip_title'] !== null)->values() : collect(),
+            'nextSteps' => $sections->pluck('note')->filter()->values(),
         ]);
     }
 }

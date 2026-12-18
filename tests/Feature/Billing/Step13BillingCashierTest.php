@@ -400,8 +400,8 @@ class Step13BillingCashierTest extends TestCase
             ->call('confirmPayment')
             ->assertHasErrors(['payment_method_id', 'amount'])
             ->assertSet('showPaymentModal', true)
-            ->assertSee('The payment method id field is required.')
-            ->assertSee('The amount field is required.');
+            ->assertSee('njia ya malipo inahitajika.')
+            ->assertSee('kiasi inahitajika.');
     }
 
     public function test_authorized_cashier_can_open_session_with_shift_and_drawer(): void

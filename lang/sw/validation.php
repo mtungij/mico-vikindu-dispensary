@@ -17,5 +17,7 @@ return [
         'password' => 'nenosiri',
         'name' => 'jina',
         'phone' => 'namba ya simu',
+        'payment_method_id' => 'njia ya malipo',
+        'amount' => 'kiasi',
     ],
 ];

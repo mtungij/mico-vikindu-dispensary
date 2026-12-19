@@ -46,6 +46,18 @@ class VisitClosureService
             $activeEncounter = $visit->clinicalEncounters()
                 ->whereIn('status', ['waiting', 'in_progress', 'signed_off', 'paused'])
                 ->latest('id')->first();
+            if ($activeEncounter?->partial_completed_at && app(WorkflowModeService::class)->isBillingOnly($visit)) {
+                // Billing-only "send to lab first": wait at the cashier while anything is
+                // owed, then return to the doctor, whose consultation is still open.
+                $atDoctor = $visit->current_department_id === $activeEncounter->department_id
+                    && $visit->queues()->where('department_id', $activeEncounter->department_id)
+                        ->whereIn('queue_status', [QueueStatus::Waiting, QueueStatus::Called, QueueStatus::Serving])->exists();
+                if ($this->blockers($visit) === [] && ! $atDoctor) {
+                    $this->returnToOpd($visit, $activeEncounter, $actor);
+                }
+
+                return $visit->refresh();
+            }
             if ($activeEncounter?->partial_completed_at && $activeEncounter->department?->code === 'OPD'
                 && $activeEncounter->department->facility_id === $visit->facility_id) {
                 if (! in_array($visit->visit_status, [VisitStatus::AwaitingBed, VisitStatus::UnderObservation], true)

@@ -5,10 +5,13 @@ namespace App\Livewire\Reception;
 use App\Enums\QueueStatus;
 use App\Models\Department;
 use App\Models\PatientQueue;
+use App\Services\BillingOnlySettlementService;
 use App\Services\LaboratoryReportService;
+use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -77,7 +80,26 @@ class Queue extends Component
         $queue?->update(['queue_status' => QueueStatus::Completed, 'service_completed_at' => now()]);
     }
 
-    public function render(LaboratoryReportService $reports): View
+    /** Send a closed billing-only visit of today back to the doctor without re-registering. */
+    public function returnToDoctor(int $queueId, BillingOnlySettlementService $billingOnly): void
+    {
+        Gate::authorize('reception.manage-queue');
+        $queue = PatientQueue::query()->forCurrentFacility()->whereDate('queue_date', today())->with('visit')->find($queueId);
+        if (! $queue?->visit) {
+            return;
+        }
+
+        try {
+            $billingOnly->returnToDoctor($queue->visit, auth()->user());
+        } catch (ValidationException $exception) {
+            Notifier::error(collect($exception->errors())->flatten()->first());
+
+            return;
+        }
+        Notifier::success('Mgonjwa amerudishwa kwenye foleni ya daktari.');
+    }
+
+    public function render(LaboratoryReportService $reports, BillingOnlySettlementService $billingOnly): View
     {
         $counts = $this->baseQuery(withStatus: false)
             ->selectRaw('queue_status, COUNT(*) as total')
@@ -101,7 +123,15 @@ class Queue extends Component
             ->flatMap(fn (PatientQueue $queue) => $queue->visit->laboratoryOrders)
             ->mapWithKeys(fn ($order): array => [$order->id => $reports->isEligible($order)]);
 
+        // One "return to doctor" button per closed billing-only visit, on its latest row.
+        $returnable = $queues->groupBy('visit_id')
+            ->map(fn ($rows) => $rows->sortByDesc('id')->first())
+            ->filter(fn (PatientQueue $queue): bool => $billingOnly->canReturnToDoctor($queue->visit))
+            ->pluck('id')
+            ->all();
+
         return view('livewire.reception.queue', [
+            'returnable' => $returnable,
             'queues' => $queues,
             'counts' => $counts,
             'departments' => Department::query()->forCurrentFacility()->where('queue_enabled', true)->where('is_active', true)->orderBy('name')->get(),

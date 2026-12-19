@@ -107,6 +107,9 @@
                             @can('printReport', $order)<a href="{{ route('laboratory.orders.report.print', $order) }}" target="_blank" class="inline-flex rounded-md border border-slate-200 p-2 text-primary hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" aria-label="Chapisha Majibu" title="Chapisha Majibu"><x-lucide-printer class="h-4 w-4" /></a>@endcan
                         @endif
                     @endforeach
+                    @if(in_array($queue->id, $returnable, true))
+                        <button type="button" wire:click="returnToDoctor({{ $queue->id }})" wire:confirm="Mrudishe {{ $queue->patient?->fullName() }} kwa daktari bila kumsajili upya?" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md border border-primary/40 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"><x-lucide-undo-2 class="h-4 w-4" /> Rudisha kwa daktari</button>
+                    @endif
                     @unless($finished)
                         @if(in_array($state, ['waiting', 'skipped', 'called'], true))
                             <button type="button" wire:click="callPatient({{ $queue->id }})" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60"><x-lucide-megaphone class="h-4 w-4" /> {{ $state === 'called' ? 'Ita tena' : 'Ita' }}</button>

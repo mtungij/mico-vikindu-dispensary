@@ -68,6 +68,58 @@ class BillingOnlySettlementService
         app(VisitClosureService::class)->evaluate($visit->refresh(), $actor);
     }
 
+    /**
+     * A billing-only visit closed today can go back to the doctor (for
+     * example with laboratory results) without registering the patient again.
+     */
+    public function canReturnToDoctor(Visit $visit): bool
+    {
+        return $this->applies($visit)
+            && $visit->visit_status === VisitStatus::Completed
+            && ($visit->completed_at ?? $visit->updated_at)?->isToday()
+            && $visit->activeClinicalEncounter()->doesntExist();
+    }
+
+    /** Reopen a closed billing-only visit and queue it at the doctor's room. */
+    public function returnToDoctor(Visit $visit, $actor, string $reason = 'Amerudi kwa daktari (majibu / dawa)'): Visit
+    {
+        abort_unless($actor->belongsToCurrentFacility() && $visit->facility_id === currentFacility()?->id, 403);
+
+        return DB::transaction(function () use ($visit, $actor, $reason): Visit {
+            $visit = Visit::query()->lockForUpdate()->findOrFail($visit->id);
+            if (! $this->canReturnToDoctor($visit)) {
+                throw ValidationException::withMessages(['visit' => 'Mgonjwa huyu hawezi kurudishwa kwa daktari. Visit ya leo iliyokamilika pekee inaweza kurudishwa.']);
+            }
+
+            $department = $visit->clinicalEncounters()->latest('id')->first()?->department;
+            if (! $department || ! $department->is_active || ! $department->queue_enabled || $department->facility_id !== $visit->facility_id) {
+                $department = Department::query()
+                    ->where('facility_id', $visit->facility_id)
+                    ->where('code', 'OPD')
+                    ->where('is_active', true)
+                    ->where('queue_enabled', true)
+                    ->first();
+            }
+            if (! $department) {
+                throw ValidationException::withMessages(['visit' => 'Foleni ya daktari (OPD) haijawashwa.']);
+            }
+
+            $visit->update(['completed_at' => null, 'updated_by' => $actor->id]);
+            $queue = $this->workflow->createQueue($visit, $department, $actor, VisitStatus::Waiting, $reason, true);
+
+            ActivityLog::query()->create([
+                'user_id' => $actor->id,
+                'event' => 'billing_only_visit_returned_to_doctor',
+                'subject_type' => Visit::class,
+                'subject_id' => $visit->id,
+                'old_values' => ['visit_status' => VisitStatus::Completed->value],
+                'new_values' => ['facility_id' => $visit->facility_id, 'department_id' => $department->id, 'queue_id' => $queue?->id, 'reason' => $reason],
+            ]);
+
+            return $visit->refresh();
+        });
+    }
+
     /** Mark every fully paid laboratory, medicine and procedure order as done. */
     public function settlePaidWork(Visit $visit, $actor): void
     {

@@ -382,12 +382,13 @@ class ClinicalEncounterService
             if (! in_array($encounter->status, [ClinicalEncounterStatus::InProgress], true)) {
                 throw ValidationException::withMessages(['encounter' => 'Only an active consultation can be paused.']);
             }
-            if (app(BillingOnlySettlementService::class)->applies($visit)) {
-                throw ValidationException::withMessages(['encounter' => 'Kituo kinafuatilia malipo tu: kamilisha consultation ili mgonjwa aende kwa cashier.']);
-            }
+            $billingOnly = app(BillingOnlySettlementService::class)->applies($visit);
             $encounter->update([...$this->draftFields($data), 'updated_by' => $actor->id]);
             $encounter->refresh();
             $this->validateClinicalContentFacility($encounter);
+            if ($billingOnly && ! $encounter->laboratoryOrders()->where('status', '!=', 'cancelled')->exists()) {
+                throw ValidationException::withMessages(['laboratory' => 'Agiza kipimo cha maabara kwanza, kisha mtume mgonjwa akalipie.']);
+            }
             if (! $encounter->started_at || ! $encounter->provider_user_id
                 || ! (filled($encounter->clinical_summary) || filled($encounter->assessment_notes)
                     || filled($encounter->treatment_plan) || $encounter->diagnoses()->exists()
@@ -396,7 +397,7 @@ class ClinicalEncounterService
                     || $encounter->procedureOrders()->where('status', '!=', 'cancelled')->exists())) {
                 throw ValidationException::withMessages(['clinical_content' => 'Record an assessment, treatment plan, or valid order before partial consultation.']);
             }
-            if ($encounter->laboratoryOrders()->where('status', '!=', 'cancelled')
+            if (! $billingOnly && $encounter->laboratoryOrders()->where('status', '!=', 'cancelled')
                 ->whereHas('items', fn ($query) => $query->whereNull('laboratory_test_id')
                     ->whereNotIn('status', ['cancelled', 'not_performed', 'entered_in_error']))->exists()) {
                 throw ValidationException::withMessages(['laboratory' => 'A laboratory service has no configured test.']);
@@ -409,6 +410,24 @@ class ClinicalEncounterService
                         $this->prescriptions->deleteEmptyDraftIfSafe($prescription, $actor);
                     }
                 });
+            if ($billingOnly) {
+                // Billing-only "send to lab first": the patient pays at the cashier and,
+                // once nothing is owed, returns to this doctor with the consultation still open.
+                $encounter->update([
+                    'partial_completed_at' => now(),
+                    'partial_completed_by' => $actor->id,
+                    'updated_by' => $actor->id,
+                ]);
+                app(BillingOnlySettlementService::class)->routeAfterConsultation($encounter, $actor);
+                $this->audit($actor, 'clinical_encounter_partial_completed', $encounter, [
+                    'visit_id' => $visit->id,
+                    'status' => $encounter->status->value,
+                    'partial_completed_at' => $encounter->partial_completed_at,
+                    'workflow_mode' => 'billing_only',
+                ]);
+
+                return $encounter->refresh();
+            }
             $encounter->load('visit.invoice');
             $this->createDownstreamQueues($encounter, $this->resolveRequiredDestinations($encounter), $actor);
             $encounter->update([

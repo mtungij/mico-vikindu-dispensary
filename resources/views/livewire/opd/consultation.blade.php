@@ -491,13 +491,22 @@
                         <div class="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
                             Ukikamilisha, mgonjwa ataenda kwa cashier kulipia dawa na vipimo ulivyoagiza. Hakuna foleni ya maabara wala famasi.
                         </div>
+                        <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            <button type="button" wire:click="partialConsultation" wire:loading.attr="disabled" wire:target="partialConsultation" class="rounded-md bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-60">
+                                <span wire:loading.remove wire:target="partialConsultation">Tuma maabara kwanza</span>
+                                <span wire:loading wire:target="partialConsultation">Inatuma...</span>
+                            </button>
+                            <p class="mt-1">Mgonjwa atalipia vipimo kwa cashier, kisha atarudi kwenye foleni yako na majibu. Consultation inabaki wazi ili umwandikie dawa.</p>
+                        </div>
                     @else
                         <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                             <button type="button" wire:click="partialConsultation" wire:loading.attr="disabled" wire:target="partialConsultation" class="rounded-md bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-60">Partial Consultation</button>
                             <p class="mt-1">Tuma huduma za awali kama Lab, dawa, procedure au treatment bila kufunga consultation.</p>
                         </div>
                     @endif
-                    @if($encounter->partial_completed_at)
+                    @if($encounter->partial_completed_at && app(\App\Services\WorkflowModeService::class)->isBillingOnly($visit))
+                        <p class="text-sm text-amber-800">Mgonjwa alitumwa kulipia vipimo. Endelea na consultation: andika dawa kisha kamilisha.</p>
+                    @elseif($encounter->partial_completed_at)
                         <p class="text-sm text-amber-800">Initial treatment and orders have been sent. Consultation remains open.</p>
                     @endif
                     @if(app(\App\Services\VisitClosureService::class)->hasReleasedUnreviewedResult($visit))

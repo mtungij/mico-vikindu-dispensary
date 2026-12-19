@@ -26,6 +26,7 @@ use App\Models\ServiceCategory;
 use App\Models\ServicePrice;
 use App\Models\User;
 use App\Models\Visit;
+use App\Services\BillingOnlySettlementService;
 use App\Services\ClinicalEncounterService;
 use App\Services\MedicineCatalogService;
 use App\Services\PaymentConfirmationService;
@@ -428,13 +429,132 @@ class BillingOnlyConsultationTest extends TestCase
         $screen->set('search', '')->call('setStage', 'consulting')->assertSee('1812-001')->assertSee('aria-label="Endelea na consultation"', false);
     }
 
-    public function test_partial_consultation_is_not_available_in_billing_only_mode(): void
+    public function test_doctor_sends_patient_to_pay_for_tests_first_and_gets_them_back_to_prescribe(): void
     {
         $this->billingOnly();
-        [, $encounter] = $this->consultationWithOrders();
+        $clinical = app(ClinicalEncounterService::class);
+        $visit = $this->opdVisit();
+        $encounter = $clinical->startEncounter($visit, $this->admin);
+        $clinical->addLabOrder($encounter->refresh(), ['service_ids' => [$this->labService()->id]], $this->admin);
 
-        $this->expectException(ValidationException::class);
-        app(ClinicalEncounterService::class)->partialCompleteEncounter($encounter->refresh(), $this->admin);
+        $clinical->partialCompleteEncounter($encounter->refresh(), $this->admin);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->visit_status);
+        $this->assertSame('BIL', $visit->currentDepartment->code);
+        $this->assertNotNull($encounter->refresh()->partial_completed_at);
+        $this->assertNoQueueAt($visit, ['LAB', 'PHA']);
+
+        $this->pay($visit->invoice()->sole(), 1000);
+
+        $visit->refresh();
+        $this->assertSame('OPD', $visit->currentDepartment->code);
+        $this->assertSame('OPD', $visit->currentQueue->department->code);
+        $this->assertContains($visit->currentQueue->queue_status, [QueueStatus::Waiting, QueueStatus::Called, QueueStatus::Serving]);
+        $this->assertSame($encounter->id, $visit->activeClinicalEncounter->id);
+        $this->assertSame('completed', $visit->laboratoryOrders()->sole()->status->value);
+
+        $clinical->addPrescription($encounter->refresh(), ['items' => [[
+            'medicine_id' => $this->medicineId(), 'dose' => '1 tablet', 'frequency' => 'OD',
+            'duration_value' => 3, 'duration_unit' => 'days', 'route' => 'Oral', 'quantity' => 3,
+        ]]], $this->admin);
+        $this->prepareForCompletion($encounter->refresh());
+        $clinical->completeEncounter($encounter->refresh(), $this->admin);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->visit_status);
+        $this->assertSame('825.00', $visit->invoice()->sole()->balance_amount);
+
+        $this->pay($visit->invoice()->sole(), 825);
+
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
+        $this->assertSame('dispensed', $encounter->prescriptions()->sole()->status->value);
+        $this->assertNoQueueAt($visit, ['LAB', 'PHA']);
+    }
+
+    public function test_send_to_lab_first_needs_a_laboratory_order_in_billing_only_mode(): void
+    {
+        $this->billingOnly();
+        $encounter = app(ClinicalEncounterService::class)->startEncounter($this->opdVisit(), $this->admin);
+
+        try {
+            app(ClinicalEncounterService::class)->partialCompleteEncounter($encounter->refresh(), $this->admin);
+            $this->fail('Expected a validation error.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('Agiza kipimo cha maabara kwanza', collect($exception->errors())->flatten()->implode(' '));
+        }
+        $this->assertNull($encounter->refresh()->partial_completed_at);
+    }
+
+    public function test_consultation_screen_offers_send_to_lab_first_in_billing_only_mode(): void
+    {
+        $this->billingOnly();
+        $clinical = app(ClinicalEncounterService::class);
+        $visit = $this->opdVisit();
+        $encounter = $clinical->startEncounter($visit, $this->admin);
+        $clinical->addLabOrder($encounter->refresh(), ['service_ids' => [$this->labService()->id]], $this->admin);
+
+        Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+            ->assertSee('Tuma maabara kwanza')
+            ->call('partialConsultation')
+            ->assertRedirect(route('opd.index'));
+
+        $this->assertSame('BIL', $visit->refresh()->currentDepartment->code);
+    }
+
+    public function test_reception_returns_a_closed_billing_only_visit_to_the_doctor_without_registering_again(): void
+    {
+        $this->billingOnly();
+        $clinical = app(ClinicalEncounterService::class);
+        $visit = $this->opdVisit();
+        $first = $clinical->startEncounter($visit, $this->admin);
+        $clinical->addLabOrder($first->refresh(), ['service_ids' => [$this->labService()->id]], $this->admin);
+        $this->prepareForCompletion($first);
+        $clinical->completeEncounter($first->refresh(), $this->admin);
+        $this->pay($visit->invoice()->sole(), 1000);
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
+
+        Livewire::withQueryParams([])->test(Queue::class)
+            ->assertSee('Rudisha kwa daktari')
+            ->call('returnToDoctor', $visit->queues()->latest('id')->value('id'));
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::Waiting, $visit->visit_status);
+        $this->assertNull($visit->completed_at);
+        $this->assertSame('OPD', $visit->currentQueue->department->code);
+        $this->assertSame(QueueStatus::Waiting, $visit->currentQueue->queue_status);
+        $this->assertSame(1, Patient::query()->count());
+        $this->assertDatabaseHas('activity_logs', ['event' => 'billing_only_visit_returned_to_doctor', 'subject_id' => $visit->id]);
+
+        $second = $clinical->startEncounter($visit, $this->admin);
+        $this->assertNotSame($first->id, $second->id);
+        $clinical->addPrescription($second->refresh(), ['items' => [[
+            'medicine_id' => $this->medicineId(), 'dose' => '1 tablet', 'frequency' => 'OD',
+            'duration_value' => 3, 'duration_unit' => 'days', 'route' => 'Oral', 'quantity' => 3,
+        ]]], $this->admin);
+        $this->prepareForCompletion($second);
+        $clinical->completeEncounter($second->refresh(), $this->admin);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::AwaitingPayment, $visit->visit_status);
+        $this->pay($visit->invoice()->sole(), 825);
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
+    }
+
+    public function test_only_todays_closed_billing_only_visits_can_return_to_the_doctor(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+        $encounter = app(ClinicalEncounterService::class)->startEncounter($visit, $this->admin);
+        $this->prepareForCompletion($encounter);
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $visit->refresh()->update(['completed_at' => now()->subDay()]);
+
+        $this->assertFalse(app(BillingOnlySettlementService::class)->canReturnToDoctor($visit->refresh()));
+        Livewire::withQueryParams([])->test(Queue::class)
+            ->assertDontSee('Rudisha kwa daktari')
+            ->call('returnToDoctor', $visit->queues()->latest('id')->value('id'));
+        $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
     }
 
     private function billingOnly(): void

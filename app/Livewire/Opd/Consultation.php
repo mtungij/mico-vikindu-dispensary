@@ -698,7 +698,7 @@ class Consultation extends Component
         }
     }
 
-    public function partialConsultation(ClinicalEncounterService $service): void
+    public function partialConsultation(ClinicalEncounterService $service): mixed
     {
         $this->resetErrorBag();
         try {
@@ -706,12 +706,19 @@ class Consultation extends Component
             $this->form->validate();
             $this->encounter = $service->partialCompleteEncounter($this->encounter, auth()->user(), $this->form->normalize());
             $this->visit = $this->visit->refresh();
+            if (app(WorkflowModeService::class)->isBillingOnly($this->visit)) {
+                Notifier::success('Mgonjwa ametumwa kwa cashier kulipia vipimo. Akilipa atarudi kwenye foleni yako.');
+
+                return redirect()->route('opd.index');
+            }
             Notifier::success('Initial treatment and orders sent. Consultation remains open.');
         } catch (ValidationException $exception) {
             $this->showValidationFailure($exception);
         } catch (AuthorizationException) {
             $this->showAuthorizationFailure('You are not authorized to pause this consultation.');
         }
+
+        return null;
     }
 
     public function completeConsultation(ClinicalEncounterService $service): mixed

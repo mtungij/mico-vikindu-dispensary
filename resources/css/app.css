@@ -28,6 +28,43 @@ html.dark {
     color-scheme: dark;
 }
 
+@font-face {
+    font-family: 'Auth Poppins';
+    src: url('../fonts/poppins/regular.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Auth Poppins';
+    src: url('../fonts/poppins/medium.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Auth Poppins';
+    src: url('../fonts/poppins/semibold.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+}
+
+.auth-page {
+    font-family: 'Auth Poppins', ui-sans-serif, system-ui, sans-serif;
+}
+
+.login-shell {
+    --login-wash: linear-gradient(124deg, rgb(12 49 78 / 68%), rgb(7 80 88 / 37%) 54%, rgb(5 80 66 / 68%));
+    background: var(--login-wash), url('../images/login-hospital.webp') center / cover no-repeat, #164751;
+}
+
+.dark .login-shell {
+    --login-wash: linear-gradient(124deg, rgb(2 19 38 / 82%), rgb(5 48 61 / 66%) 54%, rgb(4 47 41 / 79%));
+}
+
 [x-cloak] {
     display: none !important;
 }

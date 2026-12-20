@@ -15,6 +15,7 @@ use App\Http\Controllers\Dental\DentalChartPrintController;
 use App\Http\Controllers\Dental\DentalProcedurePrintController;
 use App\Http\Controllers\Dental\DentalTreatmentPlanPrintController;
 use App\Http\Controllers\FacilityDocumentController;
+use App\Http\Controllers\FacilityLogoController;
 use App\Http\Controllers\Insurance\InsuranceClaimAttachmentController;
 use App\Http\Controllers\Insurance\InsuranceClaimBatchPrintController;
 use App\Http\Controllers\Insurance\InsuranceClaimPrintController;
@@ -215,6 +216,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     return redirect()->route('dashboard');
 });
+
+// The public image request must leave login session flash data untouched.
+Route::get('facility-logo', FacilityLogoController::class)
+    ->withoutMiddleware('web')
+    ->name('facility.logo');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('login', [AuthenticatedSessionController::class, 'create'])->name('login');

@@ -31,6 +31,31 @@
         </div>
     </form>
 
+    @if($workflowMode === \App\Enums\WorkflowMode::BillingOnly->value)
+        <form wire:submit="saveDirectProcedures" class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Procedure za kulipia Reception moja kwa moja</h2>
+            <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Procedure ulizowasha zinaonekana chini ya jina la mgonjwa wakati wa kusajili. Mgonjwa analipia hapo hapo na hapiti OPD. Procedure isiyo na bei ya cash haionekani Reception.</p>
+            @if($procedures->isEmpty())
+                <p class="mt-4 rounded-md bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">Hakuna procedure iliyosajiliwa. Ongeza procedure kwenye Services.</p>
+            @else
+                <div class="mt-4 grid max-h-96 gap-2 overflow-y-auto sm:grid-cols-2">
+                    @foreach($procedures as $procedure)
+                        <label wire:key="direct-procedure-setting-{{ $procedure->id }}" class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
+                            <span class="flex min-w-0 items-center gap-2">
+                                <x-checkbox wire:model="directProcedureIds" value="{{ $procedure->id }}" />
+                                <span class="truncate text-slate-900 dark:text-slate-100">{{ $procedure->name }}</span>
+                            </span>
+                            <span @class(['shrink-0 text-xs', 'text-slate-500' => $procedure->cash_price > 0, 'font-semibold text-red-600' => ! ($procedure->cash_price > 0)])>{{ $procedure->cash_price > 0 ? 'TSh '.number_format($procedure->cash_price, 0) : 'Haina bei' }}</span>
+                        </label>
+                    @endforeach
+                </div>
+                <div class="mt-4 flex justify-end">
+                    <x-primary-button type="submit">Hifadhi procedures</x-primary-button>
+                </div>
+            @endif
+        </form>
+    @endif
+
     <div class="grid gap-4 md:grid-cols-2">
         @foreach($workflowSettings as $key => $setting)
             <label wire:key="workflow-setting-{{ $key }}" class="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">

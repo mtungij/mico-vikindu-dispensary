@@ -396,6 +396,8 @@ class Step13BillingCashierTest extends TestCase
         Livewire::actingAs($admin)
             ->test(InvoiceShow::class, ['invoice' => $invoice])
             ->call('openPaymentModal')
+            ->assertNotSet('payment_method_id', null)
+            ->set('payment_method_id', null)
             ->set('amount', '')
             ->call('confirmPayment')
             ->assertHasErrors(['payment_method_id', 'amount'])

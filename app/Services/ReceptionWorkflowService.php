@@ -177,6 +177,85 @@ class ReceptionWorkflowService
         });
     }
 
+    /**
+     * Billing-only: reception charges procedures it is allowed to sell directly.
+     * The visit goes to the cashier only and closes once paid; it never reaches OPD.
+     *
+     * @param  list<int|string>  $serviceIds
+     */
+    public function registerDirectProcedures($actor, string $patientName, array $serviceIds): array
+    {
+        $patientName = trim(preg_replace('/\s+/u', ' ', $patientName));
+        if (mb_strlen($patientName) < 2 || mb_strlen($patientName) > 120) {
+            throw ValidationException::withMessages(['quickName' => 'Jina la mgonjwa liwe na herufi 2 hadi 120.']);
+        }
+        $facility = currentFacility();
+        if (! $facility || ! app(WorkflowModeService::class)->facilityIsBillingOnly($facility)) {
+            throw ValidationException::withMessages(['registration' => 'Procedure za Reception zinapatikana kwenye mode ya kufuatilia malipo pekee tu.']);
+        }
+        $directProcedures = app(ReceptionDirectProcedureService::class);
+        $services = $directProcedures->resolveSelection($facility, $serviceIds);
+        $billing = Department::query()->where('facility_id', $facility->id)->where('code', 'BIL')
+            ->where('is_active', true)->where('queue_enabled', true)->first();
+        if (! $billing) {
+            throw ValidationException::withMessages(['registration' => 'Foleni ya Cashier (Billing) haijawashwa.']);
+        }
+
+        return DB::transaction(function () use ($actor, $patientName, $services, $billing): array {
+            $facility = Facility::query()->whereKey(currentFacility()?->id)->lockForUpdate()->firstOrFail();
+            $number = (int) Visit::query()->where('facility_id', $facility->id)->whereDate('registered_at', today())->max('daily_number') + 1;
+            [$firstName, $lastName] = array_pad(explode(' ', $patientName, 2), 2, '');
+
+            $patient = $this->patients->createPatient([
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'gender' => Gender::Unknown->value,
+                'nationality' => 'Tanzanian',
+                'patient_status' => 'active',
+                'profile_incomplete' => true,
+            ], $actor);
+            $payerProfile = $this->payers->createProfile($patient, ['payer_type' => PayerType::Cash->value, 'is_primary' => true], $actor);
+            $visit = $this->visits->createVisit($patient, [
+                'patient_payer_profile_id' => $payerProfile->id,
+                'payer_type' => PayerType::Cash->value,
+                'visit_type' => 'new_patient',
+                'destination_department_id' => $billing->id,
+                'require_payment_before_service' => true,
+                'priority' => 'normal',
+            ], $actor);
+            $visit->forceFill(['daily_number' => $number])->save();
+
+            $invoice = $this->invoices->createVisitInvoice($visit, [], $actor);
+            foreach ($services as $service) {
+                $this->invoices->addServiceItem($invoice, $service, $actor);
+            }
+            $invoice = app(InvoiceStatusService::class)->recalculate($invoice->refresh());
+            $queue = $this->workflow->createQueue($visit, $billing, $actor, VisitStatus::AwaitingPayment, 'Procedure moja kwa moja Reception', true);
+
+            ActivityLog::query()->create([
+                'user_id' => $actor->id,
+                'event' => 'visit_created',
+                'subject_type' => Visit::class,
+                'subject_id' => $visit->id,
+                'old_values' => [],
+                'new_values' => ['patient_id' => $patient->id, 'invoice_id' => $invoice->id, 'queue_id' => $queue?->id,
+                    'reception_direct_procedure_ids' => $services->pluck('id')->all()],
+                'ip_address' => request()?->ip(),
+                'user_agent' => request()?->userAgent(),
+            ]);
+
+            return [
+                'patient' => $patient,
+                'payerProfile' => $payerProfile,
+                'visit' => $visit->refresh(),
+                'invoice' => $invoice,
+                'queue' => $queue,
+                'laboratoryOrder' => null,
+                'daily_number' => today()->format('dm').'-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT),
+            ];
+        });
+    }
+
     public function openReturningPatientVisit($patient, array $payerData, array $visitData, array $serviceIds, $actor, ?string $activeVisitOverrideReason = null): array
     {
         abort_unless($patient->facility_id === currentFacility()?->id && $actor->belongsToCurrentFacility(), 403);

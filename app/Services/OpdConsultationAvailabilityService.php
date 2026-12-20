@@ -46,13 +46,17 @@ class OpdConsultationAvailabilityService
                 VisitStatus::AwaitingDoctorReview => 'conflict',
                 default => null,
             };
-            if (! $reason && $latest?->isTerminal()) {
+            $waitingAtOpd = $visit->currentDepartment?->code === 'OPD'
+                && in_array($visit->visit_status, [VisitStatus::InProgress, VisitStatus::InQueue, VisitStatus::InConsultation, VisitStatus::AwaitingDepartment,
+                    VisitStatus::Registered, VisitStatus::Waiting, VisitStatus::Called, VisitStatus::Serving], true)
+                && $visit->queues()->where('facility_id', $visit->facility_id)->where('department_id', $visit->current_department_id)
+                    ->whereIn('queue_status', ['waiting', 'called', 'serving'])->exists();
+            // A billing-only visit sent back to the doctor gets a new consultation.
+            $reopened = $waitingAtOpd && app(BillingOnlySettlementService::class)->applies($visit);
+            if (! $reason && $latest?->isTerminal() && ! $reopened) {
                 $reason = 'consultation_completed';
             }
-            if (! $reason && $visit->currentDepartment?->code === 'OPD'
-                && in_array($visit->visit_status, [VisitStatus::InProgress, VisitStatus::InQueue, VisitStatus::InConsultation, VisitStatus::AwaitingDepartment], true)
-                && $visit->queues()->where('facility_id', $visit->facility_id)->where('department_id', $visit->current_department_id)
-                    ->whereIn('queue_status', ['waiting', 'called', 'serving'])->exists()) {
+            if (! $reason && $waitingAtOpd) {
                 return ['allowed' => true];
             }
         }

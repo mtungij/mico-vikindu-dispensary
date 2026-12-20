@@ -20,6 +20,7 @@ use App\Services\DentalProcedureService;
 use App\Services\DentalTreatmentPlanService;
 use App\Services\MedicineBillingReadinessService;
 use App\Services\PrescriptionService;
+use App\Services\WorkflowModeService;
 use App\Support\MedicationDirections;
 use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
@@ -288,6 +289,11 @@ class Consultation extends Component
 
     private function synchronizeMedicationForm(): void
     {
+        if (app(WorkflowModeService::class)->isBillingOnly($this->visit)) {
+            $this->prescriptionItemForm->useBillingOnlyDefaults();
+
+            return;
+        }
         if (! $this->prescriptionItemForm->quantity_manually_adjusted) {
             $this->recalculateMedicationQuantity();
         }
@@ -342,6 +348,7 @@ class Consultation extends Component
             'dentalServices' => Service::query()->forCurrentFacility()->whereIn('service_type', ['dental_service', 'procedure'])->where('is_active', true)->orderBy('name')->get(),
             'medicines' => $medicines,
             'selectedMedicine' => $selectedMedicine,
+            'billingOnly' => app(WorkflowModeService::class)->isBillingOnly($this->visit),
             'facilityHasMedicines' => $medicines->isNotEmpty() || Medicine::query()->forCurrentFacility()->exists(),
             'doseOptions' => MedicationDirections::doseOptions($selectedMedicine),
             'prescriptions' => $this->dentalEncounter->clinicalEncounter->prescriptions,

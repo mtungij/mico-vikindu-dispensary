@@ -8,6 +8,7 @@ use App\Enums\OwnershipType;
 use App\Enums\PayerType;
 use App\Enums\WorkflowMode;
 use App\Livewire\Patients\Index as PatientsIndex;
+use App\Livewire\Settings\Workflow\Index as WorkflowSettingsIndex;
 use App\Models\ActivityLog;
 use App\Models\Department;
 use App\Models\Facility;
@@ -22,6 +23,7 @@ use App\Models\User;
 use App\Models\Visit;
 use App\Services\PaymentConfirmationService;
 use App\Services\ReceptionChargeService;
+use App\Services\ReceptionDirectProcedureService;
 use App\Services\ReceptionWorkflowService;
 use App\Services\ServicePricingService;
 use App\Services\WorkflowModeService;
@@ -360,6 +362,81 @@ class BillingOnlyReceptionTest extends TestCase
             ->assertSee('3. Mawasiliano')
             ->call('quickSave')
             ->assertStatus(404);
+    }
+
+    public function test_admin_enables_procedures_that_reception_charges_without_opd(): void
+    {
+        $this->billingOnly(receptionReceivesPayment: true);
+        $dressing = $this->procedure('Dressing Minor', 5000);
+        $circumcision = $this->procedure('Circumcision', 25000);
+        $unpriced = $this->procedure('Suturing Bila Bei', null);
+        $this->actingAs($this->admin);
+
+        Livewire::test(WorkflowSettingsIndex::class)
+            ->assertSee('Procedure za kulipia Reception moja kwa moja')
+            ->assertSee('Haina bei')
+            ->set('directProcedureIds', [(string) $dressing->id, (string) $unpriced->id])
+            ->call('saveDirectProcedures');
+        $this->assertSame([$dressing->id, $unpriced->id], app(ReceptionDirectProcedureService::class)->enabledIds(currentFacility()));
+
+        $receptionist = $this->receptionist();
+        $screen = Livewire::actingAs($receptionist)->test(PatientsIndex::class)
+            ->call('create')
+            ->assertSee('Procedure bila kwenda OPD')
+            ->assertSee('Dressing Minor')
+            ->assertDontSee('Circumcision')
+            ->assertDontSee('Suturing Bila Bei')
+            ->set('quickName', 'Asha Juma')
+            ->set('quickProcedureIds', [(string) $dressing->id])
+            ->assertSee('Mgonjwa analipia procedure hapa Reception')
+            ->call('quickSave')
+            ->assertHasNoErrors();
+
+        $visit = Visit::query()->sole();
+        $this->assertSame('BIL', $visit->destinationDepartment->code);
+        $this->assertSame('awaiting_payment', $visit->visit_status->value);
+        $this->assertSame(1, $visit->daily_number);
+        $this->assertSame(['Dressing Minor'], $visit->invoice->items()->pluck('description')->all());
+        $this->assertSame('5000.00', $visit->invoice->refresh()->balance_amount);
+        $this->assertFalse($visit->queues()->where('department_id', $this->opd->id)->exists());
+        $screen->call('continueAfterTicket')->assertRedirect(route('billing.invoices.show', $visit->invoice));
+
+        $this->pay($visit->invoice, 5000, $receptionist);
+
+        $visit->refresh();
+        $this->assertSame('completed', $visit->visit_status->value);
+        $this->assertFalse($visit->queues()->where('department_id', $this->opd->id)->exists());
+
+        // A procedure the administrator has not enabled cannot be charged at reception.
+        $this->expectException(ValidationException::class);
+        app(ReceptionWorkflowService::class)->registerDirectProcedures($receptionist, 'Baraka', [$circumcision->id]);
+    }
+
+    public function test_reception_procedures_are_hidden_in_full_mode(): void
+    {
+        $this->billingOnly();
+        $dressing = $this->procedure('Dressing Minor', 5000);
+        app(ReceptionDirectProcedureService::class)->save(currentFacility(), [$dressing->id], $this->admin);
+        $this->assertCount(1, app(ReceptionDirectProcedureService::class)->available(currentFacility()));
+
+        app(WorkflowModeService::class)->update(currentFacility(), WorkflowMode::Full, false, $this->admin);
+
+        $this->assertCount(0, app(ReceptionDirectProcedureService::class)->available(currentFacility()));
+    }
+
+    private function procedure(string $name, ?int $price): Service
+    {
+        $service = Service::query()->create([
+            'facility_id' => currentFacility()->id,
+            'service_category_id' => Service::query()->value('service_category_id'),
+            'name' => $name, 'code' => 'PRC-'.Str::upper(Str::random(5)), 'service_type' => 'procedure',
+            'requires_payment' => true, 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+        if ($price !== null) {
+            app(ServicePricingService::class)->createPriceVersion($service, ['payer_type' => 'cash', 'amount' => $price, 'currency' => 'TZS'], $this->admin);
+        }
+
+        return $service;
     }
 
     private function billingOnly(bool $receptionReceivesPayment = false): void

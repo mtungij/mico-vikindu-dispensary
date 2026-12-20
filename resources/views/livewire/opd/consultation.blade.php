@@ -227,6 +227,7 @@
                             @else
                                 <div class="md:col-span-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200">No medicine is configured for this facility. Contact Pharmacy/Administrator to configure a medicine, billing service, and price.<x-input-error :messages="$errors->get('prescriptionItemForm.medicine_id')" class="mt-1" /></div>
                             @endif
+                            @unless($billingOnly)
                             <div>
                                 <label class="mb-1 block text-sm font-medium">Dose</label>
                                 <x-select-input wire:model.live="prescriptionItemForm.dose_choice" class="w-full">
@@ -264,15 +265,18 @@
                                 @if($prescriptionItemForm->route_choice === 'custom')<x-text-input wire:model.blur="prescriptionItemForm.custom_route" placeholder="Specify other route" class="mt-2 w-full" />@endif
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.route')" class="mt-1" />
                             </div>
+                            @endunless
                             <div>
                                 <label class="mb-1 block text-sm font-medium">Quantity</label>
                                 <x-text-input type="number" min="1" step="0.01" wire:model.live.debounce.300ms="prescriptionItemForm.quantity" placeholder="Quantity" class="w-full" />
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.quantity')" class="mt-1" />
-                                @if($prescriptionItemForm->calculation_summary)<p class="mt-1 text-xs text-emerald-700 dark:text-emerald-300">Calculated: {{ $prescriptionItemForm->calculation_summary }}</p>@elseif(in_array($prescriptionItemForm->frequency, ['As needed / PRN'], true) || $prescriptionItemForm->frequency_choice === 'custom')<p class="mt-1 text-xs text-amber-700 dark:text-amber-300">Quantity cannot be inferred for PRN/custom schedules. Enter and review it explicitly.</p>@endif
-                                @if($prescriptionItemForm->quantity_manually_adjusted)<p class="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">Manually adjusted quantity</p>@endif
+                                @if($billingOnly)@elseif($prescriptionItemForm->calculation_summary)<p class="mt-1 text-xs text-emerald-700 dark:text-emerald-300">Calculated: {{ $prescriptionItemForm->calculation_summary }}</p>@elseif(in_array($prescriptionItemForm->frequency, ['As needed / PRN'], true) || $prescriptionItemForm->frequency_choice === 'custom')<p class="mt-1 text-xs text-amber-700 dark:text-amber-300">Quantity cannot be inferred for PRN/custom schedules. Enter and review it explicitly.</p>@endif
+                                @if($prescriptionItemForm->quantity_manually_adjusted && ! $billingOnly)<p class="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">Manually adjusted quantity</p>@endif
                             </div>
+                            @unless($billingOnly)
                             <x-text-input wire:model="prescriptionItemForm.instructions" placeholder="Instructions" />
                             <x-text-input wire:model="prescriptionItemForm.indication" placeholder="Indication" />
+                            @endunless
                         </div>
                         @if($editingPrescriptionItemId)
                             <div class="mt-3 flex gap-2"><x-primary-button type="button" wire:click="updatePrescriptionItem">Update Medicine</x-primary-button><x-secondary-button type="button" wire:click="cancelPrescriptionEdit">Cancel</x-secondary-button></div>
@@ -543,7 +547,7 @@
                                 @php($hasValidQuantity = is_numeric($item->quantity) && (float) $item->quantity >= 1)
                                 <div class="mt-2 rounded-md border p-3 {{ $hasValidQuantity ? 'border-slate-200 dark:border-slate-700' : 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20' }}">
                                     <p class="font-medium">{{ $item->medication_name }}{{ $item->strength ? ' '.$item->strength : '' }}</p>
-                                    <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-slate-500"><dt class="font-medium">Dose:</dt><dd>{{ $item->dose }}</dd><dt class="font-medium">Frequency:</dt><dd>{{ \App\Support\MedicationDirections::displayFrequency($item->frequency) }}</dd><dt class="font-medium">Duration:</dt><dd>{{ in_array($item->duration_unit, ['until_finished', 'single_dose'], true) ? str($item->duration_unit)->replace('_', ' ')->title() : $item->duration_value.' '.str($item->duration_unit)->replace('_', ' ') }}</dd><dt class="font-medium">Route:</dt><dd>{{ \App\Support\MedicationDirections::displayRoute($item->route) }}</dd><dt class="font-medium">Quantity:</dt><dd>{{ $hasValidQuantity ? $item->quantity.' '.(\App\Support\MedicationDirections::quantityUnit($item->medicine, (float) $item->quantity) ?? '') : 'Missing' }}</dd></dl>
+                                    @if($billingOnly)<p class="mt-1 text-xs text-slate-500"><span class="font-medium">Quantity:</span> {{ $hasValidQuantity ? $item->quantity.' '.(\App\Support\MedicationDirections::quantityUnit($item->medicine, (float) $item->quantity) ?? '') : 'Missing' }}</p>@else<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-slate-500"><dt class="font-medium">Dose:</dt><dd>{{ $item->dose }}</dd><dt class="font-medium">Frequency:</dt><dd>{{ \App\Support\MedicationDirections::displayFrequency($item->frequency) }}</dd><dt class="font-medium">Duration:</dt><dd>{{ in_array($item->duration_unit, ['until_finished', 'single_dose'], true) ? str($item->duration_unit)->replace('_', ' ')->title() : $item->duration_value.' '.str($item->duration_unit)->replace('_', ' ') }}</dd><dt class="font-medium">Route:</dt><dd>{{ \App\Support\MedicationDirections::displayRoute($item->route) }}</dd><dt class="font-medium">Quantity:</dt><dd>{{ $hasValidQuantity ? $item->quantity.' '.(\App\Support\MedicationDirections::quantityUnit($item->medicine, (float) $item->quantity) ?? '') : 'Missing' }}</dd></dl>@endif
                                     @if(filled($item->instructions))<p class="mt-2 text-xs"><span class="font-medium">Instructions:</span> {{ $item->instructions }}</p>@endif
                                     @if(filled($item->indication))<p class="mt-1 text-xs"><span class="font-medium">Indication:</span> {{ $item->indication }}</p>@endif
                                     @unless($hasValidQuantity)<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">⚠ Quantity must be corrected before completing consultation.</p>@endunless

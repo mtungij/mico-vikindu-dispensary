@@ -142,8 +142,10 @@ class PaymentConfirmationService
             app(LaboratoryPaymentReleaseService::class)->releaseForInvoice($invoice->refresh(), $actor);
             app(ProcedureOrderService::class)->releasePaidInvoice($invoice->refresh(), $actor);
             $settlement = app(BillingOnlySettlementService::class);
-            if ($invoice->visit && $settlement->applies($invoice->visit) && $invoice->visit->clinicalEncounters()->exists()) {
-                // After the doctor: settle what was paid and close the visit once nothing is owed.
+            if ($invoice->visit && $settlement->applies($invoice->visit) && ($invoice->visit->clinicalEncounters()->exists()
+                || app(ReceptionDirectProcedureService::class)->isDirectVisit($invoice->visit))) {
+                // After the doctor, or for procedures charged at reception: settle what was
+                // paid and close the visit once nothing is owed.
                 $settlement->settlePaidWork($invoice->visit, $actor);
                 app(VisitClosureService::class)->evaluate($invoice->visit->refresh(), $actor);
             }

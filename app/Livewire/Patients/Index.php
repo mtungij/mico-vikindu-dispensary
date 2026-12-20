@@ -19,6 +19,7 @@ use App\Models\Visit;
 use App\Services\PatientDuplicateDetectionService;
 use App\Services\PatientSearchService;
 use App\Services\ReceptionChargeService;
+use App\Services\ReceptionDirectProcedureService;
 use App\Services\ReceptionWorkflowService;
 use App\Services\WorkflowModeService;
 use App\Support\Notifier;
@@ -157,6 +158,9 @@ class Index extends Component
     /** Billing-only quick registration: the patient's name is the only detail asked for. */
     public string $quickName = '';
 
+    /** Billing-only: procedures reception charges directly, so the patient skips OPD. */
+    public array $quickProcedureIds = [];
+
     public function quickSave(ReceptionWorkflowService $workflow): mixed
     {
         abort_unless($this->quickMode(), 404);
@@ -168,7 +172,10 @@ class Index extends Component
                 'quickName.required' => 'Andika jina la mgonjwa.',
                 'quickName.min' => 'Jina la mgonjwa liwe na angalau herufi 2.',
             ]);
-            $result = $workflow->registerNumberOnly($this->visit->data(), auth()->user(), $this->quickName);
+            $procedureIds = array_values(array_filter($this->quickProcedureIds));
+            $result = $procedureIds !== []
+                ? $workflow->registerDirectProcedures(auth()->user(), $this->quickName, $procedureIds)
+                : $workflow->registerNumberOnly($this->visit->data(), auth()->user(), $this->quickName);
         } catch (ValidationException $exception) {
             $this->showValidationFailure($exception);
 
@@ -177,7 +184,7 @@ class Index extends Component
 
         $this->showModal = false;
         Notifier::success($result['patient']->fullName().' amesajiliwa.');
-        $this->reset('quickName');
+        $this->reset('quickName', 'quickProcedureIds');
 
         // Print the ticket first; "Endelea" then goes on to payment (or stays here).
         $this->ticketVisitId = $result['visit']->id;
@@ -562,7 +569,7 @@ class Index extends Component
             ? Patient::query()->forCurrentFacility()->with(['latestVisit', 'activeVisit.currentDepartment', 'activeVisit.invoice', 'activeVisit.laboratoryOrders'])->find($this->selectedPatientId)
             : null;
 
-        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::selectable(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'quickMode' => $this->quickMode(), 'quickChargesConsultation' => $this->quickChargesConsultation(), 'ticketVisit' => $this->ticketVisitId ? Visit::query()->forCurrentFacility()->with(['patient', 'consultationService', 'invoice', 'currentQueue'])->find($this->ticketVisitId) : null, 'registrationPayerTypes' => app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility()) ? [PayerType::Cash] : PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
+        return view('livewire.patients.index', ['patients' => $patients, 'selectedPatient' => $selectedPatient, 'genders' => Gender::selectable(), 'statuses' => PatientStatus::cases(), 'payerTypes' => PayerType::cases(), 'quickMode' => $this->quickMode(), 'quickChargesConsultation' => $this->quickChargesConsultation(), 'directProcedures' => $this->quickMode() ? app(ReceptionDirectProcedureService::class)->available(currentFacility()) : collect(), 'ticketVisit' => $this->ticketVisitId ? Visit::query()->forCurrentFacility()->with(['patient', 'consultationService', 'invoice', 'currentQueue'])->find($this->ticketVisitId) : null, 'registrationPayerTypes' => app(WorkflowModeService::class)->facilityIsBillingOnly(currentFacility()) ? [PayerType::Cash] : PayerType::cases(), 'departments' => $departments, 'services' => $consultationServices, 'rchDestination' => $rchDestination, 'laboratoryTests' => $laboratoryTests, 'providers' => InsuranceProvider::query()->forCurrentFacility()->where('is_active', true)->get(), 'corporates' => CorporateAccount::query()->forCurrentFacility()->where('is_active', true)->get()])
             ->layout('components.layouts.app', ['title' => 'Wagonjwa', 'description' => 'Sajili wagonjwa na fungua visits.']);
     }
 

@@ -49,8 +49,8 @@
             ['label' => 'Observation Dashboard', 'icon' => 'heart-pulse', 'route' => 'observation.dashboard', 'enabled' => $user?->can('observation.view-dashboard') ?? false],
         ],
         'Fedha' => [
-            ['label' => 'Billing Dashboard', 'icon' => 'receipt', 'route' => 'billing.dashboard', 'active' => 'billing.*', 'enabled' => $user?->can('billing.view-dashboard') ?? false],
-            ['label' => 'Billing Queue', 'icon' => 'list-ordered', 'route' => 'billing.index', 'active' => 'billing.*', 'enabled' => $user?->can('billing.view-queue') ?? false],
+            ['label' => 'Billing Dashboard', 'icon' => 'receipt', 'route' => 'billing.dashboard', 'active' => 'billing.dashboard*', 'enabled' => $user?->can('billing.view-dashboard') ?? false],
+            ['label' => 'Billing Queue', 'icon' => 'list-ordered', 'route' => 'billing.index', 'active' => 'billing.index', 'enabled' => $user?->can('billing.view-queue') ?? false],
             ['label' => 'Invoices', 'icon' => 'file-text', 'route' => 'billing.invoices.index', 'active' => 'billing.invoices.*', 'enabled' => $user?->can('billing.view-invoice') ?? false],
             ['label' => 'Cashier Dashboard', 'icon' => 'hand-coins', 'route' => 'cashier.dashboard', 'active' => 'cashier.*', 'enabled' => $user?->can('billing.access') ?? false],
             ['label' => 'Cashier Sessions', 'icon' => 'wallet-cards', 'route' => 'cashier.sessions.index', 'active' => 'cashier.sessions.*', 'enabled' => $user?->can('cashier.sessions.view') ?? false],
@@ -124,6 +124,16 @@
             ['label' => 'ICD-10 Catalogue', 'icon' => 'file-text', 'route' => 'administration.clinical-catalogues.icd10', 'active' => 'administration.clinical-catalogues.icd10', 'enabled' => $user?->can('icd10.view') ?? false],
         ],
     ];
+
+    // Billing-only: reception registers and collects payment, so keep the
+    // billing queue and dashboard right under patient registration.
+    if ($currentFacility && app(\App\Services\WorkflowModeService::class)->facilityIsBillingOnly($currentFacility)) {
+        $billingLinks = collect($navGroups['Fedha'])->whereIn('route', ['billing.index', 'billing.dashboard'])
+            ->sortBy(fn ($item) => $item['route'] === 'billing.index' ? 0 : 1)->values()->all();
+        $navGroups['Fedha'] = collect($navGroups['Fedha'])->whereNotIn('route', ['billing.index', 'billing.dashboard'])->values()->all();
+        $at = collect($navGroups['Huduma'])->search(fn ($item) => $item['label'] === 'Sajili Mgonjwa');
+        array_splice($navGroups['Huduma'], $at === false ? 1 : $at + 1, 0, $billingLinks);
+    }
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">

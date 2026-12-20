@@ -557,6 +557,92 @@ class BillingOnlyConsultationTest extends TestCase
         $this->assertSame(VisitStatus::Completed, $visit->refresh()->visit_status);
     }
 
+    public function test_billing_only_medicine_order_needs_only_the_medicine_and_quantity(): void
+    {
+        $this->billingOnly();
+        $visit = $this->opdVisit();
+        $encounter = app(ClinicalEncounterService::class)->startEncounter($visit, $this->admin);
+        $medicineId = $this->medicineId();
+
+        Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+            ->set('activeTab', 'orders')
+            ->assertDontSee('Select frequency')
+            ->assertDontSee('prescriptionItemForm.instructions', false)
+            ->call('selectMedicine', $medicineId)
+            ->set('prescriptionItemForm.quantity', '10')
+            ->call('addPrescription')
+            ->assertHasNoErrors();
+
+        $item = $encounter->prescriptions()->sole()->items()->sole();
+        $this->assertSame($medicineId, $item->medicine_id);
+        $this->assertSame(10.0, (float) $item->quantity);
+        $this->assertSame('Kama ilivyoelekezwa', $item->dose);
+
+        $this->prepareForCompletion($encounter->refresh());
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $this->assertSame('2750.00', $visit->refresh()->invoice()->sole()->balance_amount);
+    }
+
+    public function test_billing_links_sit_under_patient_registration_in_billing_only_mode(): void
+    {
+        $this->get(route('reception.queue'))->assertOk()
+            ->assertSeeInOrder(['Sajili Mgonjwa', 'Reception Dashboard', 'Fedha', 'Billing Dashboard', 'Billing Queue']);
+
+        $this->billingOnly();
+
+        $this->get(route('reception.queue'))->assertOk()
+            ->assertSeeInOrder(['Sajili Mgonjwa', 'Billing Queue', 'Billing Dashboard', 'Reception Dashboard', 'Fedha', 'Invoices']);
+    }
+
+    public function test_receive_payment_starts_on_the_cash_method(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        PaymentMethod::query()->create(['facility_id' => currentFacility()->id, 'code' => 'MPESA-BO', 'name' => 'M-Pesa', 'type' => 'mobile_money', 'is_cash' => false, 'is_active' => true, 'sort_order' => 0]);
+        $cash = PaymentMethod::query()->create(['facility_id' => currentFacility()->id, 'code' => 'CASH-DEF', 'name' => 'Cash', 'type' => 'cash', 'is_cash' => true, 'is_active' => true, 'sort_order' => 1]);
+
+        Livewire::test(Show::class, ['invoice' => $visit->invoice()->sole()])
+            ->assertSet('payment_method_id', null)
+            ->call('openPaymentModal')
+            ->assertSet('payment_method_id', $cash->id);
+    }
+
+    public function test_doctor_opens_a_new_consultation_for_a_visit_returned_by_reception(): void
+    {
+        $this->billingOnly();
+        $clinical = app(ClinicalEncounterService::class);
+        $visit = $this->opdVisit();
+        $first = $clinical->startEncounter($visit, $this->admin);
+        $clinical->addLabOrder($first->refresh(), ['service_ids' => [$this->labService()->id]], $this->admin);
+        $this->prepareForCompletion($first);
+        $clinical->completeEncounter($first->refresh(), $this->admin);
+        $this->pay($visit->invoice()->sole(), 1000);
+        app(BillingOnlySettlementService::class)->returnToDoctor($visit->refresh(), $this->admin);
+
+        $screen = Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+            ->assertSet('workflowBlocked', null)
+            ->assertSet('workflowHistory', null);
+
+        $encounter = $screen->get('encounter');
+        $this->assertNotSame($first->id, $encounter->id);
+        $this->assertSame('in_progress', $encounter->status->value);
+    }
+
+    public function test_consultation_opens_for_a_waiting_or_called_patient_in_the_opd_queue(): void
+    {
+        $this->billingOnly();
+        foreach ([VisitStatus::Waiting, VisitStatus::Called] as $status) {
+            $visit = $this->opdVisit();
+            $visit->update(['visit_status' => $status]);
+
+            Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+                ->assertStatus(200)
+                ->assertSet('workflowBlocked', null);
+            $this->assertSame(VisitStatus::InConsultation, $visit->refresh()->visit_status);
+        }
+    }
+
     private function billingOnly(): void
     {
         app(WorkflowModeService::class)->update(currentFacility(), WorkflowMode::BillingOnly, false, $this->admin);

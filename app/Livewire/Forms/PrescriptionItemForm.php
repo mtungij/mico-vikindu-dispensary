@@ -8,6 +8,8 @@ use Livewire\Form;
 
 class PrescriptionItemForm extends Form
 {
+    public const BILLING_ONLY_DIRECTIONS = 'Kama ilivyoelekezwa';
+
     public ?int $medicine_id = null;
 
     public string $medication_name = '';
@@ -131,6 +133,25 @@ class PrescriptionItemForm extends Form
         $this->route_choice = MedicationDirections::normalizeRoute($this->route) ?? 'custom';
         $this->custom_route = $this->route_choice === 'custom' ? (string) $this->route : '';
         $this->quantity_manually_adjusted = MedicationDirections::calculateQuantity($this->dose, $this->frequency, $this->duration_value, $this->duration_unit) !== (float) $this->quantity;
+    }
+
+    /**
+     * Billing-only facilities only bill medicine: the doctor picks the medicine
+     * and quantity, and the directions are recorded as "as directed".
+     */
+    public function useBillingOnlyDefaults(): void
+    {
+        $directions = self::BILLING_ONLY_DIRECTIONS;
+        $this->dose = $this->custom_dose = $directions;
+        $this->dose_choice = 'custom';
+        $this->frequency = $this->custom_frequency = $directions;
+        $this->frequency_choice = 'custom';
+        $this->route = $this->custom_route = $directions;
+        $this->route_choice = 'custom';
+        $this->duration_unit = 'single_dose';
+        $this->duration_value = '1';
+        $this->quantity_manually_adjusted = true;
+        $this->calculation_summary = null;
     }
 
     public function resetForm(): void

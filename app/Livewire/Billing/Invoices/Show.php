@@ -78,8 +78,20 @@ class Show extends Component
                 $this->itemAmounts[$item->id] = number_format($balance, 2, '.', '');
             }
         }
+        $this->payment_method_id ??= $this->defaultPaymentMethodId();
         $this->payment_idempotency_key = (string) Str::uuid();
         $this->showPaymentModal = true;
+    }
+
+    /** Most payments are cash, so the payment form starts on the facility's cash method. */
+    private function defaultPaymentMethodId(): ?int
+    {
+        return PaymentMethod::query()
+            ->forCurrentFacility()
+            ->where('is_active', true)
+            ->where('is_cash', true)
+            ->orderBy('sort_order')
+            ->value('id');
     }
 
     public function selectedTotal(): float

@@ -154,8 +154,11 @@ class Consultation extends Component
                 'currentAssignedUser',
                 'currentQueue',
             ]);
+            // A billing-only visit sent back to the doctor starts a new consultation.
+            $reopened = $availability['allowed'] && app(WorkflowModeService::class)->isBillingOnly($visit)
+                && ! in_array($visit->visit_status, [VisitStatus::Completed, VisitStatus::Cancelled, VisitStatus::Referred, VisitStatus::Discharged], true);
             $this->encounter = $this->visit->activeClinicalEncounter
-                ?: ($visit->visit_status !== VisitStatus::AwaitingDoctorReview && $latestEncounter?->isTerminal()
+                ?: (! $reopened && $visit->visit_status !== VisitStatus::AwaitingDoctorReview && $latestEncounter?->isTerminal()
                     ? $latestEncounter
                     : $service->startEncounter($this->visit, auth()->user()));
         } catch (ValidationException $exception) {
@@ -526,6 +529,11 @@ class Consultation extends Component
 
     private function synchronizeMedicationForm(): void
     {
+        if (app(WorkflowModeService::class)->isBillingOnly($this->visit)) {
+            $this->prescriptionItemForm->useBillingOnlyDefaults();
+
+            return;
+        }
         if (! $this->prescriptionItemForm->quantity_manually_adjusted) {
             $this->recalculateMedicationQuantity();
         }
@@ -939,6 +947,7 @@ class Consultation extends Component
             'selectedProcedure' => $selectedProcedure,
             'medicines' => $medicines,
             'selectedMedicine' => $selectedMedicine,
+            'billingOnly' => app(WorkflowModeService::class)->isBillingOnly($this->visit),
             'facilityHasMedicines' => $medicines->isNotEmpty() || Medicine::query()->forCurrentFacility()->exists(),
             'doseOptions' => MedicationDirections::doseOptions($selectedMedicine),
             'admissionConfigured' => Department::query()->forCurrentFacility()->where('code', 'BED')->where('is_active', true)->where('can_receive_patients', true)->where('queue_enabled', true)->exists(),

@@ -121,6 +121,10 @@ class BillingWorkflowService
         if (app(WorkflowModeService::class)->isBillingOnly($visit) && $visit->clinicalEncounters()->exists()) {
             return false;
         }
+        // Procedures charged at reception have nowhere to go after payment: the visit just closes.
+        if (app(ReceptionDirectProcedureService::class)->isDirectVisit($visit)) {
+            return false;
+        }
 
         $billingDepartmentId = Department::query()
             ->where('facility_id', $visit->facility_id)

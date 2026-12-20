@@ -6,6 +6,7 @@ use App\Enums\WorkflowMode;
 use App\Models\Department;
 use App\Models\DepartmentQueue;
 use App\Models\WorkflowSetting;
+use App\Services\ReceptionDirectProcedureService;
 use App\Services\WorkflowModeService;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -40,11 +41,15 @@ class Index extends Component
 
     public bool $receptionReceivesPayment = false;
 
+    /** Procedures reception may charge directly in billing-only mode. */
+    public array $directProcedureIds = [];
+
     public function mount(WorkflowModeService $modes): void
     {
         Gate::authorize('workflow.manage-settings');
         $this->workflowMode = $modes->forFacility(currentFacility())->value;
         $this->receptionReceivesPayment = $modes->receptionReceivesPayment(currentFacility());
+        $this->directProcedureIds = array_map('strval', app(ReceptionDirectProcedureService::class)->enabledIds(currentFacility()));
         $stored = WorkflowSetting::query()->forCurrentFacility()
             ->whereIn('key', array_keys(self::ACTIVE_SETTINGS))
             ->pluck('value', 'key');
@@ -96,6 +101,16 @@ class Index extends Component
         Notifier::success('Workflow mode imehifadhiwa. Inatumika kwa visits mpya.');
     }
 
+    public function saveDirectProcedures(ReceptionDirectProcedureService $procedures): void
+    {
+        Gate::authorize('workflow.manage-settings');
+        $facility = currentFacility();
+        abort_unless($facility, 404);
+        $ids = $procedures->save($facility, $this->directProcedureIds, auth()->user());
+        $this->directProcedureIds = array_map('strval', $ids);
+        Notifier::success(count($ids).' procedure zitaonekana Reception wakati wa kusajili.');
+    }
+
     public function render(): View
     {
         Department::query()->forCurrentFacility()->where('queue_enabled', true)->whereDoesntHave('departmentQueue')->get()->each(function (Department $department): void {
@@ -106,6 +121,7 @@ class Index extends Component
         return view('livewire.settings.workflow.index', [
             'workflowSettings' => self::ACTIVE_SETTINGS,
             'workflowModes' => WorkflowMode::cases(),
+            'procedures' => currentFacility() ? app(ReceptionDirectProcedureService::class)->procedures(currentFacility()) : collect(),
             'departmentQueues' => DepartmentQueue::query()->forCurrentFacility()->with('department')->orderBy('queue_prefix')->get(),
         ])->layout('components.layouts.app', ['title' => 'Workflow Settings', 'description' => 'Facility patient movement and queue rules.']);
     }

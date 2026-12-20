@@ -429,6 +429,27 @@ class BillingOnlyConsultationTest extends TestCase
         $screen->set('search', '')->call('setStage', 'consulting')->assertSee('1812-001')->assertSee('aria-label="Endelea na consultation"', false);
     }
 
+    public function test_opd_queue_shows_todays_waiting_patients_ahead_of_visits_left_open_from_earlier_days(): void
+    {
+        foreach (range(1, 26) as $ignored) {
+            $this->opdVisit()->update(['visit_status' => VisitStatus::InConsultation, 'registered_at' => now()->subDays(3)]);
+        }
+        $today = $this->opdVisit();
+        $today->update(['visit_status' => VisitStatus::Waiting]);
+        $today->patient->update(['first_name' => '2012-077']);
+        $called = $this->opdVisit();
+        $called->update(['visit_status' => VisitStatus::Called]);
+        $called->patient->update(['first_name' => '2012-078']);
+
+        Livewire::withQueryParams([])->test(\App\Livewire\Opd\Queue::class)
+            ->assertSeeTextInOrder(['2012-077', '1812-001'])
+            ->assertSeeTextInOrder(['2012-078', '1812-001'])
+            ->call('setStage', 'waiting')
+            ->assertSee('2012-077')
+            ->assertSee('2012-078')
+            ->assertDontSee('1812-001');
+    }
+
     public function test_doctor_sends_patient_to_pay_for_tests_first_and_gets_them_back_to_prescribe(): void
     {
         $this->billingOnly();

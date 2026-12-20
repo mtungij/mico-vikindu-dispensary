@@ -8,6 +8,10 @@
     $statusBadges = [
         'awaiting_department' => ['Anasubiri', 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'],
         'in_queue' => ['Anasubiri', 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'],
+        'registered' => ['Anasubiri', 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'],
+        'waiting' => ['Anasubiri', 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'],
+        'called' => ['Ameitwa', 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'],
+        'serving' => ['Yuko na daktari', 'bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300'],
         'in_progress' => ['Yuko na daktari', 'bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300'],
         'in_consultation' => ['Yuko na daktari', 'bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300'],
         'awaiting_doctor_review' => ['Majibu yako tayari', 'bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300'],
@@ -58,7 +62,7 @@
         </div>
         <p class="mt-3 text-xs text-slate-500">
             {{ $stage === '' ? 'Inaonyesha wagonjwa wote walio OPD.' : 'Inaonyesha: '.$stages[$stage]['label'].'.' }}
-            Dharura kwanza, kisha waliofika mapema. Inajisasisha kila sekunde 30. <span wire:loading.delay.long class="text-primary">Inapakia…</span>
+            Wa leo kwanza, dharura juu, kisha waliofika mapema. Inajisasisha kila sekunde 30. <span wire:loading.delay.long class="text-primary">Inapakia…</span>
         </p>
     </x-card>
 

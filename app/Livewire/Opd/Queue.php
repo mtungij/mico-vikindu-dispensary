@@ -19,8 +19,10 @@ class Queue extends Component
 
     /** Summary cards; each filters the list to these visit statuses. */
     public const STAGES = [
-        'waiting' => ['label' => 'Wanasubiri daktari', 'statuses' => [VisitStatus::AwaitingDepartment, VisitStatus::InQueue]],
-        'consulting' => ['label' => 'Wako na daktari', 'statuses' => [VisitStatus::InProgress, VisitStatus::InConsultation]],
+        // Every "still waiting" status a visit can carry at OPD (after payment, a return from
+        // the lab or from reception), so no patient sitting at OPD drops out of the list.
+        'waiting' => ['label' => 'Wanasubiri daktari', 'statuses' => [VisitStatus::AwaitingDepartment, VisitStatus::InQueue, VisitStatus::Registered, VisitStatus::Waiting, VisitStatus::Called]],
+        'consulting' => ['label' => 'Wako na daktari', 'statuses' => [VisitStatus::InProgress, VisitStatus::InConsultation, VisitStatus::Serving]],
         'review' => ['label' => 'Majibu ya kupitia', 'statuses' => [VisitStatus::AwaitingDoctorReview]],
     ];
 
@@ -77,9 +79,11 @@ class Queue extends Component
             'invoice',
         ])
             ->when($this->stage !== '', fn ($query) => $query->whereIn('visit_status', array_map(fn (VisitStatus $status) => $status->value, self::STAGES[$this->stage]['statuses'])))
+            // Today's patients first: visits left open from earlier days must not push them to a later page.
+            ->orderByRaw('case when registered_at >= ? then 0 else 1 end', [today()->toDateTimeString()])
             ->orderByRaw("case priority when 'emergency' then 1 when 'urgent' then 2 else 3 end")
             ->oldest('registered_at')
-            ->paginate(10);
+            ->paginate(25);
 
         return view('livewire.opd.queue', [
             'visits' => $visits,

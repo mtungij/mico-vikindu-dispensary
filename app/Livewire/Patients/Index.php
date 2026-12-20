@@ -188,8 +188,15 @@ class Index extends Component
         }
 
         $this->showModal = false;
-        Notifier::success($result['patient']->fullName().' amesajiliwa.');
         $this->reset('quickName', 'quickProcedureIds', 'quickProcedureQty');
+
+        // Reception procedures need no queue ticket: go straight to taking the payment.
+        if ($procedureIds !== [] && ($next = $this->nextUrlAfterRegistration($result))) {
+            Notifier::success('Pokea malipo ya procedure.');
+
+            return $this->redirect($next);
+        }
+        Notifier::success($result['patient']->fullName().' amesajiliwa.');
 
         // Print the ticket first; "Endelea" then goes on to payment (or stays here).
         $this->ticketVisitId = $result['visit']->id;

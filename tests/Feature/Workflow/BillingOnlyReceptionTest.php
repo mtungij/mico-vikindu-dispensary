@@ -400,7 +400,7 @@ class BillingOnlyReceptionTest extends TestCase
         $this->assertSame(['Dressing Minor'], $visit->invoice->items()->pluck('description')->all());
         $this->assertSame('5000.00', $visit->invoice->refresh()->balance_amount);
         $this->assertFalse($visit->queues()->where('department_id', $this->opd->id)->exists());
-        $screen->call('continueAfterTicket')->assertRedirect(route('billing.invoices.show', $visit->invoice));
+        $screen->assertSet('showTicketModal', false)->assertRedirect(route('billing.invoices.show', $visit->invoice));
 
         $this->pay($visit->invoice, 5000, $receptionist);
 
@@ -427,7 +427,9 @@ class BillingOnlyReceptionTest extends TestCase
             ->assertSee('Kubembea × 12')
             ->assertSee('TSh 24,000.00')
             ->call('quickSave')
-            ->assertHasNoErrors();
+            ->assertHasNoErrors()
+            ->assertSet('showTicketModal', false)
+            ->assertRedirect(route('billing.invoices.show', Visit::query()->sole()->invoice));
 
         $visit = Visit::query()->sole();
         $this->assertSame(today()->format('dm').'-001', $visit->patient->fullName());
@@ -446,8 +448,11 @@ class BillingOnlyReceptionTest extends TestCase
 
         $print = $this->actingAs($receptionist)->get(route('billing.receipts.print', ['receipt' => $receipt, 'each' => '1']))
             ->assertOk()
-            ->assertSeeTextInOrder(['RISITI YA MALIPO', '1 / 12', 'Kubembea', '2,000.00', 'IMELIPWA', 'RISITI YA MALIPO', '12 / 12'])
-            ->assertDontSeeText('24,000.00');
+            ->assertSeeTextInOrder(['RISITI YA MALIPO', 'Kubembea', '2,000.00', 'IMELIPWA', 'RISITI YA MALIPO', 'Kubembea', '2,000.00'])
+            ->assertDontSeeText('24,000.00')
+            ->assertDontSeeText(today()->format('dm').'-001')
+            ->assertDontSeeText('BIL-')
+            ->assertDontSeeText($visit->visit_number);
         $this->assertSame(12, substr_count($print->getContent(), 'RISITI YA MALIPO'));
 
         // Without the option a single combined receipt prints.

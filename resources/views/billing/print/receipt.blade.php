@@ -126,7 +126,7 @@
 
 @endif
 
-{{-- Several patients paid at once: one full receipt each, numbered. --}}
+{{-- Several clients paid at once: each gets a receipt naming only the service and its price. --}}
 @foreach($patientReceipts as $index => $line)
     @if(! $loop->first)<div class="cut">✂ - - - - - - - - - - - - - - - - - -</div>@endif
     <div @class(['receipt', 'slip' => ! $loop->first])>
@@ -136,11 +136,7 @@
             <div class="title">RISITI YA MALIPO</div>
             <div>{{ $receipt->receipt_number }}</div>
         </div>
-        <div class="rule"></div>
-        <div class="center">Mgonjwa</div>
-        <div class="center number">{{ $index + 1 }} / {{ $patientReceipts->count() }}</div>
         <div class="row"><span>Tarehe</span><span>{{ $paidAt }}</span></div>
-        @if($receipt->invoice?->visit)<div class="row"><span>Visit</span><span>{{ $receipt->invoice->visit->visit_number }}</span></div>@endif
         <div class="rule"></div>
         <div class="row"><span>{{ $line['item']->description_snapshot ?? $line['item']->description }}</span><span>{{ $money($line['amount']) }}</span></div>
         <div class="row total subtotal"><span>Jumla</span><span>TSh {{ $money($line['amount']) }}</span></div>

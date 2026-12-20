@@ -178,7 +178,7 @@
                     <input type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary" x-model="each">
                     <span class="text-sm">
                         <span class="block font-medium text-slate-800 dark:text-slate-100">Risiti kwa kila mgonjwa</span>
-                        <span class="block text-xs text-slate-500">Wagonjwa wamelipiwa kwa pamoja: kila mmoja apate risiti yake ya malipo (Mgonjwa 1 / {{ (int) $invoice->items->sum('quantity') }} …).</span>
+                        <span class="block text-xs text-slate-500">Wateja wamelipiwa kwa pamoja: risiti {{ (int) $invoice->items->sum('quantity') }}, kila moja na jina la huduma na bei yake.</span>
                     </span>
                 </label>
                 @endif

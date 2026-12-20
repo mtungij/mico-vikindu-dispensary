@@ -132,6 +132,10 @@
 
     @php
         $receiptToPrint = ($receiptToPrintId ?? null) ? $invoice->receipts->firstWhere('id', $receiptToPrintId) : null;
+        // Several patients registered and paid at once (a service with quantity > 1, no medicine):
+        // print one receipt per patient by default.
+        $severalPatients = $invoice->items->contains(fn ($item) => (float) $item->quantity > 1)
+            && $invoice->items->every(fn ($item) => $item->item_type !== 'medicine');
     @endphp
     @if($receiptToPrint)
         <x-modal :show="true" title="Print risiti" close="closeReceiptModal" maxWidth="md">
@@ -141,7 +145,8 @@
                     choose(size) { this.paper = size; try { localStorage.setItem('ticketPaper', size); } catch (e) {} },
                     split: (() => { try { return localStorage.getItem('receiptSplit') !== '0'; } catch (e) { return true; } })(),
                     toggleSplit() { this.split = ! this.split; try { localStorage.setItem('receiptSplit', this.split ? '1' : '0'); } catch (e) {} },
-                    print() { window.open(@js(route('billing.receipts.print', $receiptToPrint)) + '?paper=' + this.paper + '&split=' + (this.split ? '1' : '0'), 'payment-receipt', 'width=420,height=720'); },
+                    each: @js($severalPatients),
+                    print() { window.open(@js(route('billing.receipts.print', $receiptToPrint)) + '?paper=' + this.paper + '&split=' + (this.split ? '1' : '0') + '&each=' + (this.each ? '1' : '0'), 'payment-receipt', 'width=420,height=720'); },
                 }"
                 class="space-y-5"
             >
@@ -168,6 +173,15 @@
                         <span class="block text-xs text-slate-500">Kipande tofauti cha Maabara, Famasi na Procedure, kila idara ibaki na chake.</span>
                     </span>
                 </label>
+                @if($severalPatients)
+                <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary" x-model="each">
+                    <span class="text-sm">
+                        <span class="block font-medium text-slate-800 dark:text-slate-100">Risiti kwa kila mgonjwa</span>
+                        <span class="block text-xs text-slate-500">Wagonjwa wamelipiwa kwa pamoja: kila mmoja apate risiti yake ya malipo (Mgonjwa 1 / {{ (int) $invoice->items->sum('quantity') }} …).</span>
+                    </span>
+                </label>
+                @endif
                 <div class="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-between">
                     <x-secondary-button type="button" wire:click="closeReceiptModal">Funga</x-secondary-button>
                     <x-primary-button type="button" x-on:click="print()"><x-lucide-printer class="h-4 w-4" /> Print risiti</x-primary-button>

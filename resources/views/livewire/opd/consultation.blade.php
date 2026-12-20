@@ -190,15 +190,23 @@
                                 @if($test->service)
                                     <label wire:key="lab-test-{{ $test->id }}" class="flex items-start gap-3 rounded-md border border-slate-200 p-3 text-sm dark:border-slate-700">
                                         <input type="checkbox" wire:model.live="labForm.service_ids" value="{{ (int) $test->service_id }}" class="mt-1">
-                                        <span><span class="font-medium">{{ $test->name }}</span><span class="block text-xs text-slate-500">{{ $test->code }} · {{ $test->category?->name }} · {{ $test->specimenType?->name ?? 'Specimen not set' }}</span></span>
+                                        <span class="min-w-0 flex-1"><span class="font-medium">{{ $test->name }}</span><span class="block text-xs text-slate-500">{{ $test->code }} · {{ $test->category?->name }} · {{ $test->specimenType?->name ?? 'Specimen not set' }}</span></span>
+                                        <span @class(['shrink-0 text-xs font-semibold', 'text-slate-700 dark:text-slate-200' => $test->service->price_ready, 'text-red-600' => ! $test->service->price_ready])>{{ $test->service->price_label }}</span>
                                     </label>
                                 @endif
                             @empty
                                 @foreach($catalogueOnlyServices as $service)
-                                    <label wire:key="lab-service-{{ $service->id }}" class="flex items-start gap-3 rounded-md border border-slate-200 p-3 text-sm dark:border-slate-700"><input type="checkbox" wire:model.live="labForm.service_ids" value="{{ (int) $service->id }}" class="mt-1"><span><span class="font-medium">{{ $service->name }}</span><span class="block text-xs text-slate-500">{{ $service->code }}</span></span></label>
+                                    <label wire:key="lab-service-{{ $service->id }}" class="flex items-start gap-3 rounded-md border border-slate-200 p-3 text-sm dark:border-slate-700"><input type="checkbox" wire:model.live="labForm.service_ids" value="{{ (int) $service->id }}" class="mt-1"><span class="min-w-0 flex-1"><span class="font-medium">{{ $service->name }}</span><span class="block text-xs text-slate-500">{{ $service->code }}</span></span><span @class(['shrink-0 text-xs font-semibold', 'text-slate-700 dark:text-slate-200' => $service->price_ready, 'text-red-600' => ! $service->price_ready])>{{ $service->price_label }}</span></label>
                                 @endforeach
                             @endforelse
                         </div>
+                        @php
+                            $selectedLabIds = array_map('intval', $labForm->service_ids ?? []);
+                            $selectedLab = collect([...$labServices, ...$labTests->pluck('service')->filter()])->unique('id')->whereIn('id', $selectedLabIds);
+                        @endphp
+                        @if($selectedLab->isNotEmpty())
+                            <p class="mt-3 text-right text-sm font-semibold">Jumla ya vipimo ({{ $selectedLab->count() }}): TZS {{ number_format($selectedLab->sum('price_amount')) }}</p>
+                        @endif
                         <x-textarea wire:model="labForm.clinical_notes" rows="2" class="mt-3" placeholder="Clinical notes for laboratory" />
                         @error('labForm.service_ids')<p class="text-sm text-danger" role="alert">{{ $message }}</p>@enderror
                         <x-primary-button type="submit" wire:loading.attr="disabled" wire:target="addLabOrder" class="mt-3">Order Selected Tests</x-primary-button>
@@ -270,6 +278,12 @@
                                 <label class="mb-1 block text-sm font-medium">Quantity</label>
                                 <x-text-input type="number" min="1" step="0.01" wire:model.live.debounce.300ms="prescriptionItemForm.quantity" placeholder="Quantity" class="w-full" />
                                 <x-input-error :messages="$errors->get('prescriptionItemForm.quantity')" class="mt-1" />
+                                @php
+                                    $medicinePrice = $selectedMedicine?->billing_readiness['price'] ?? null;
+                                @endphp
+                                @if($medicinePrice && is_numeric($prescriptionItemForm->quantity) && (float) $prescriptionItemForm->quantity > 0)
+                                    <p class="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">Bei: {{ $medicinePrice->currency }} {{ number_format((float) $medicinePrice->amount) }} × {{ (float) $prescriptionItemForm->quantity }} = {{ $medicinePrice->currency }} {{ number_format((float) $medicinePrice->amount * (float) $prescriptionItemForm->quantity) }}</p>
+                                @endif
                                 @if($billingOnly)@elseif($prescriptionItemForm->calculation_summary)<p class="mt-1 text-xs text-emerald-700 dark:text-emerald-300">Calculated: {{ $prescriptionItemForm->calculation_summary }}</p>@elseif(in_array($prescriptionItemForm->frequency, ['As needed / PRN'], true) || $prescriptionItemForm->frequency_choice === 'custom')<p class="mt-1 text-xs text-amber-700 dark:text-amber-300">Quantity cannot be inferred for PRN/custom schedules. Enter and review it explicitly.</p>@endif
                                 @if($prescriptionItemForm->quantity_manually_adjusted && ! $billingOnly)<p class="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">Manually adjusted quantity</p>@endif
                             </div>

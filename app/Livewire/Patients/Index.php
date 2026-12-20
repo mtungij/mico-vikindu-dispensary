@@ -161,6 +161,9 @@ class Index extends Component
     /** Billing-only: procedures reception charges directly, so the patient skips OPD. */
     public array $quickProcedureIds = [];
 
+    /** [service id => how many patients], for groups paying together. */
+    public array $quickProcedureQty = [];
+
     public function quickSave(ReceptionWorkflowService $workflow): mixed
     {
         abort_unless($this->quickMode(), 404);
@@ -168,13 +171,15 @@ class Index extends Component
         $this->resetErrorBag();
 
         try {
-            $this->validate(['quickName' => ['required', 'string', 'min:2', 'max:120']], [
+            $procedureIds = array_values(array_filter($this->quickProcedureIds));
+            // With reception procedures the name is optional: a group pays under its daily number.
+            $this->validate(['quickName' => [$procedureIds === [] ? 'required' : 'nullable', 'string', 'min:2', 'max:120']], [
                 'quickName.required' => 'Andika jina la mgonjwa.',
                 'quickName.min' => 'Jina la mgonjwa liwe na angalau herufi 2.',
             ]);
-            $procedureIds = array_values(array_filter($this->quickProcedureIds));
+            $procedures = collect($procedureIds)->mapWithKeys(fn ($id) => [(int) $id => max(1, (int) ($this->quickProcedureQty[$id] ?? 1))])->all();
             $result = $procedureIds !== []
-                ? $workflow->registerDirectProcedures(auth()->user(), $this->quickName, $procedureIds)
+                ? $workflow->registerDirectProcedures(auth()->user(), $this->quickName, $procedures)
                 : $workflow->registerNumberOnly($this->visit->data(), auth()->user(), $this->quickName);
         } catch (ValidationException $exception) {
             $this->showValidationFailure($exception);
@@ -184,7 +189,7 @@ class Index extends Component
 
         $this->showModal = false;
         Notifier::success($result['patient']->fullName().' amesajiliwa.');
-        $this->reset('quickName', 'quickProcedureIds');
+        $this->reset('quickName', 'quickProcedureIds', 'quickProcedureQty');
 
         // Print the ticket first; "Endelea" then goes on to payment (or stays here).
         $this->ticketVisitId = $result['visit']->id;

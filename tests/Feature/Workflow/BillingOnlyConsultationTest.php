@@ -643,6 +643,23 @@ class BillingOnlyConsultationTest extends TestCase
         }
     }
 
+    public function test_orders_tab_shows_lab_prices_and_the_medicine_total_for_the_quantity(): void
+    {
+        $visit = $this->opdVisit();
+        app(ClinicalEncounterService::class)->startEncounter($visit, $this->admin);
+        $lab = $this->labService();
+        $medicineId = $this->medicineId();
+
+        Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+            ->set('activeTab', 'orders')
+            ->assertSee('TZS 1,000')
+            ->set('labForm.service_ids', [(string) $lab->id])
+            ->assertSee('Jumla ya vipimo (1): TZS 1,000')
+            ->call('selectMedicine', $medicineId)
+            ->set('prescriptionItemForm.quantity', '10')
+            ->assertSee('Bei: TZS 275 × 10 = TZS 2,750');
+    }
+
     private function billingOnly(): void
     {
         app(WorkflowModeService::class)->update(currentFacility(), WorkflowMode::BillingOnly, false, $this->admin);

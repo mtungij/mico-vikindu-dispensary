@@ -181,14 +181,25 @@ class ReceptionWorkflowService
      * Billing-only: reception charges procedures it is allowed to sell directly.
      * The visit goes to the cashier only and closes once paid; it never reaches OPD.
      *
-     * @param  list<int|string>  $serviceIds
+     * $procedures is a list of service ids (one each) or [service id => quantity],
+     * so several patients of one service (e.g. twelve children for kubembea) are
+     * registered and paid for at once, and each still gets a receipt.
+     * The name is optional: without one the visit is known by its daily number.
+     *
+     * @param  array<int|string, int|string>  $procedures
      */
-    public function registerDirectProcedures($actor, string $patientName, array $serviceIds): array
+    public function registerDirectProcedures($actor, ?string $patientName, array $procedures): array
     {
-        $patientName = trim(preg_replace('/\s+/u', ' ', $patientName));
-        if (mb_strlen($patientName) < 2 || mb_strlen($patientName) > 120) {
+        $patientName = trim(preg_replace('/\s+/u', ' ', (string) $patientName));
+        if ($patientName !== '' && (mb_strlen($patientName) < 2 || mb_strlen($patientName) > 120)) {
             throw ValidationException::withMessages(['quickName' => 'Jina la mgonjwa liwe na herufi 2 hadi 120.']);
         }
+        $quantities = collect(array_is_list($procedures) ? array_fill_keys($procedures, 1) : $procedures)
+            ->mapWithKeys(fn ($quantity, $serviceId) => [(int) $serviceId => (int) $quantity]);
+        if ($quantities->contains(fn (int $quantity) => $quantity < 1 || $quantity > 500)) {
+            throw ValidationException::withMessages(['quickProcedureQty' => 'Idadi ya kila procedure iwe kati ya 1 na 500.']);
+        }
+        $serviceIds = $quantities->keys()->all();
         $facility = currentFacility();
         if (! $facility || ! app(WorkflowModeService::class)->facilityIsBillingOnly($facility)) {
             throw ValidationException::withMessages(['registration' => 'Procedure za Reception zinapatikana kwenye mode ya kufuatilia malipo pekee tu.']);
@@ -201,9 +212,13 @@ class ReceptionWorkflowService
             throw ValidationException::withMessages(['registration' => 'Foleni ya Cashier (Billing) haijawashwa.']);
         }
 
-        return DB::transaction(function () use ($actor, $patientName, $services, $billing): array {
+        return DB::transaction(function () use ($actor, $patientName, $services, $billing, $quantities): array {
             $facility = Facility::query()->whereKey(currentFacility()?->id)->lockForUpdate()->firstOrFail();
             $number = (int) Visit::query()->where('facility_id', $facility->id)->whereDate('registered_at', today())->max('daily_number') + 1;
+            $label = today()->format('dm').'-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT);
+            if ($patientName === '') {
+                $patientName = $label;
+            }
             [$firstName, $lastName] = array_pad(explode(' ', $patientName, 2), 2, '');
 
             $patient = $this->patients->createPatient([
@@ -227,7 +242,18 @@ class ReceptionWorkflowService
 
             $invoice = $this->invoices->createVisitInvoice($visit, [], $actor);
             foreach ($services as $service) {
-                $this->invoices->addServiceItem($invoice, $service, $actor);
+                $item = $this->invoices->addServiceItem($invoice, $service, $actor);
+                $quantity = $quantities[$service->id] ?? 1;
+                if ($quantity > 1) {
+                    $total = round((float) $item->unit_price * $quantity, 2);
+                    $item->update([
+                        'quantity' => $quantity,
+                        'gross_amount' => $total,
+                        'total_amount' => $total,
+                        'net_amount' => $total,
+                        ...$this->invoices->resolvePayerAmounts(PayerType::Cash, $total),
+                    ]);
+                }
             }
             $invoice = app(InvoiceStatusService::class)->recalculate($invoice->refresh());
             $queue = $this->workflow->createQueue($visit, $billing, $actor, VisitStatus::AwaitingPayment, 'Procedure moja kwa moja Reception', true);
@@ -239,7 +265,7 @@ class ReceptionWorkflowService
                 'subject_id' => $visit->id,
                 'old_values' => [],
                 'new_values' => ['patient_id' => $patient->id, 'invoice_id' => $invoice->id, 'queue_id' => $queue?->id,
-                    'reception_direct_procedure_ids' => $services->pluck('id')->all()],
+                    'reception_direct_procedures' => $quantities->all()],
                 'ip_address' => request()?->ip(),
                 'user_agent' => request()?->userAgent(),
             ]);
@@ -251,7 +277,7 @@ class ReceptionWorkflowService
                 'invoice' => $invoice,
                 'queue' => $queue,
                 'laboratoryOrder' => null,
-                'daily_number' => today()->format('dm').'-'.str_pad((string) $number, 3, '0', STR_PAD_LEFT),
+                'daily_number' => $label,
             ];
         });
     }

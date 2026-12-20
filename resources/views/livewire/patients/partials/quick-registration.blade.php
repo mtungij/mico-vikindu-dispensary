@@ -16,6 +16,8 @@
 
     @php
         $chosenProcedures = $directProcedures->whereIn('id', array_map('intval', $quickProcedureIds));
+        $procedureQty = fn ($id) => max(1, (int) ($quickProcedureQty[$id] ?? 1));
+        $chosenTotal = $chosenProcedures->sum(fn ($procedure) => $procedure->cash_price * $procedureQty($procedure->id));
     @endphp
     @if($directProcedures->isNotEmpty())
     <div>
@@ -27,18 +29,30 @@
                         <x-checkbox wire:model.live="quickProcedureIds" value="{{ $procedure->id }}" />
                         <span class="truncate">{{ $procedure->name }}</span>
                     </span>
-                    <span class="shrink-0 text-xs text-slate-500">TSh {{ number_format($procedure->cash_price, 0) }}</span>
+                    <span class="flex shrink-0 items-center gap-2">
+                        @if(in_array((string) $procedure->id, array_map('strval', $quickProcedureIds), true))
+                            <span class="text-xs text-slate-500">Idadi</span>
+                            <input type="number" min="1" max="500" wire:model.live.debounce.300ms="quickProcedureQty.{{ $procedure->id }}" placeholder="1"
+                                x-on:click.stop class="w-16 rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900" aria-label="Idadi ya {{ $procedure->name }}">
+                        @endif
+                        <span class="text-xs text-slate-500">TSh {{ number_format($procedure->cash_price, 0) }}</span>
+                    </span>
                 </label>
             @endforeach
         </div>
         <x-input-error :messages="$errors->get('quickProcedureIds')" class="mt-1" />
+        <x-input-error :messages="$errors->get('quickProcedureQty')" class="mt-1" />
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Wagonjwa wengi wa huduma moja (mf. kubembesha): weka idadi yao, jina si lazima. Malipo yanapokelewa kwa jumla na kila mgonjwa anapata risiti yake.</p>
     </div>
     @endif
 
     @if($chosenProcedures->isNotEmpty())
     <div class="rounded-md bg-slate-50 p-4 text-sm dark:bg-slate-800">
         <p class="text-slate-500">Kiasi cha kulipa sasa (cash)</p>
-        <p class="text-lg font-semibold">TSh {{ number_format($chosenProcedures->sum('cash_price'), 2) }}</p>
+        @foreach($chosenProcedures as $procedure)
+            <p class="flex justify-between gap-3 text-slate-600 dark:text-slate-300"><span>{{ $procedure->name }} × {{ $procedureQty($procedure->id) }}</span><span>TSh {{ number_format($procedure->cash_price * $procedureQty($procedure->id)) }}</span></p>
+        @endforeach
+        <p class="text-lg font-semibold">TSh {{ number_format($chosenTotal, 2) }}</p>
         <p class="mt-1 text-slate-600 dark:text-slate-300">Mgonjwa analipia procedure hapa Reception, hapiti OPD.</p>
     </div>
     @elseif($quickChargesConsultation)

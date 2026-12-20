@@ -858,6 +858,7 @@ class Consultation extends Component
         );
 
         $service->setAttribute('price_label', $price ? $price->currency.' '.number_format((float) $price->amount) : 'Bei haijawekwa');
+        $service->setAttribute('price_amount', $price ? (float) $price->amount : null);
         $service->setAttribute('price_ready', $price !== null);
     }
 
@@ -940,9 +941,13 @@ class Consultation extends Component
             : null;
         collect([...$procedureServices, $selectedProcedure])->filter()->each(fn (Service $service) => $this->attachPriceLabel($service));
 
+        $labTests = LaboratoryTest::query()->forCurrentFacility()->with(['service', 'category', 'specimenType'])->where('is_active', true)->whereHas('service', fn ($query) => $query->where('is_active', true))->orderBy('name')->get();
+        $labServices = Service::query()->forCurrentFacility()->where('service_type', 'laboratory_test')->where('is_active', true)->get();
+        collect([...$labServices, ...$labTests->pluck('service')->filter()])->each(fn (Service $service) => $this->attachPriceLabel($service));
+
         return view('livewire.opd.consultation', [
-            'labTests' => LaboratoryTest::query()->forCurrentFacility()->with(['service', 'category', 'specimenType'])->where('is_active', true)->whereHas('service', fn ($query) => $query->where('is_active', true))->orderBy('name')->get(),
-            'labServices' => Service::query()->forCurrentFacility()->where('service_type', 'laboratory_test')->where('is_active', true)->get(),
+            'labTests' => $labTests,
+            'labServices' => $labServices,
             'procedureServices' => $procedureServices,
             'selectedProcedure' => $selectedProcedure,
             'medicines' => $medicines,

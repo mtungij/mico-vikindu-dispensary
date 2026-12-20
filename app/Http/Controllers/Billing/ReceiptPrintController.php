@@ -25,6 +25,8 @@ class ReceiptPrintController extends Controller
         'medicine' => ['Famasi (Dawa)', 'RISITI YA FAMASI', 'Peleka risiti hii Famasi uchukue dawa.', 'Kipande hiki kibaki Famasi.'],
     ];
 
+    public const MAX_PATIENT_RECEIPTS = 200;
+
     public function __invoke(Request $request, Receipt $receipt): View
     {
         Gate::authorize('print', $receipt);
@@ -57,14 +59,23 @@ class ReceiptPrintController extends Controller
             ])
             ->values();
         $split = $request->query('split', '1') !== '0';
+        // Several patients paid at once (e.g. twelve for kubembea): each gets a receipt
+        // for one unit of the service instead of sharing the combined one.
+        $perPatient = $paidItems->flatMap(function (array $line) {
+            $units = max(1, (int) round((float) $line['item']->quantity));
+
+            return array_fill(0, min($units, self::MAX_PATIENT_RECEIPTS), ['item' => $line['item'], 'amount' => $line['amount'] / $units]);
+        })->take(self::MAX_PATIENT_RECEIPTS)->values();
+        $each = $request->query('each') === '1' && $perPatient->count() > 1;
 
         return view('billing.print.receipt', [
             'receipt' => $receipt,
             'facility' => currentFacility(),
             'paper' => $paper,
             'sections' => $sections,
-            'slips' => $split ? $sections->filter(fn ($section) => $section['slip_title'] !== null)->values() : collect(),
+            'slips' => $split && ! $each ? $sections->filter(fn ($section) => $section['slip_title'] !== null)->values() : collect(),
             'nextSteps' => $sections->pluck('note')->filter()->values(),
+            'patientReceipts' => $each ? $perPatient : collect(),
         ]);
     }
 }

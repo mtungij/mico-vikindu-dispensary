@@ -7,6 +7,7 @@ use App\Enums\Gender;
 use App\Enums\OwnershipType;
 use App\Enums\PayerType;
 use App\Enums\WorkflowMode;
+use App\Livewire\Billing\Invoices\Show as InvoiceShow;
 use App\Livewire\Patients\Index as PatientsIndex;
 use App\Livewire\Settings\Workflow\Index as WorkflowSettingsIndex;
 use App\Models\ActivityLog;
@@ -410,6 +411,48 @@ class BillingOnlyReceptionTest extends TestCase
         // A procedure the administrator has not enabled cannot be charged at reception.
         $this->expectException(ValidationException::class);
         app(ReceptionWorkflowService::class)->registerDirectProcedures($receptionist, 'Baraka', [$circumcision->id]);
+    }
+
+    public function test_several_patients_are_registered_and_paid_at_once_and_each_gets_a_receipt(): void
+    {
+        $this->billingOnly(receptionReceivesPayment: true);
+        $kubembea = $this->procedure('Kubembea', 2000);
+        app(ReceptionDirectProcedureService::class)->save(currentFacility(), [$kubembea->id], $this->admin);
+        $receptionist = $this->receptionist();
+
+        Livewire::actingAs($receptionist)->test(PatientsIndex::class)
+            ->call('create')
+            ->set('quickProcedureIds', [(string) $kubembea->id])
+            ->set('quickProcedureQty.'.$kubembea->id, '12')
+            ->assertSee('Kubembea × 12')
+            ->assertSee('TSh 24,000.00')
+            ->call('quickSave')
+            ->assertHasNoErrors();
+
+        $visit = Visit::query()->sole();
+        $this->assertSame(today()->format('dm').'-001', $visit->patient->fullName());
+        $item = $visit->invoice->items()->sole();
+        $this->assertSame(12.0, (float) $item->quantity);
+        $this->assertSame('24000.00', $visit->invoice->refresh()->balance_amount);
+
+        $this->pay($visit->invoice, 24000, $receptionist);
+        $this->assertSame('completed', $visit->refresh()->visit_status->value);
+        $receipt = $visit->invoice->receipts()->sole();
+
+        Livewire::actingAs($receptionist)->test(InvoiceShow::class, ['invoice' => $visit->invoice])
+            ->set('receiptToPrintId', $receipt->id)
+            ->assertSee('Risiti kwa kila mgonjwa')
+            ->assertSee('each: true', false);
+
+        $print = $this->actingAs($receptionist)->get(route('billing.receipts.print', ['receipt' => $receipt, 'each' => '1']))
+            ->assertOk()
+            ->assertSeeTextInOrder(['RISITI YA MALIPO', '1 / 12', 'Kubembea', '2,000.00', 'IMELIPWA', 'RISITI YA MALIPO', '12 / 12'])
+            ->assertDontSeeText('24,000.00');
+        $this->assertSame(12, substr_count($print->getContent(), 'RISITI YA MALIPO'));
+
+        // Without the option a single combined receipt prints.
+        $combined = $this->get(route('billing.receipts.print', $receipt))->assertOk()->assertSeeText('Kubembea x12');
+        $this->assertSame(1, substr_count($combined->getContent(), 'RISITI YA MALIPO'));
     }
 
     public function test_reception_procedures_are_hidden_in_full_mode(): void

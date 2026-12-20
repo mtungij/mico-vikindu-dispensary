@@ -110,6 +110,9 @@
                     @if(in_array($queue->id, $returnable, true))
                         <button type="button" wire:click="returnToDoctor({{ $queue->id }})" wire:confirm="Mrudishe {{ $queue->patient?->fullName() }} kwa daktari bila kumsajili upya?" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md border border-primary/40 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"><x-lucide-undo-2 class="h-4 w-4" /> Rudisha kwa daktari</button>
                     @endif
+                    @if($canCancelVisits && ! in_array($queue->visit->visit_status->value, ['completed', 'cancelled', 'referred', 'discharged'], true))
+                        <button type="button" wire:click="confirmCancelVisit({{ $queue->id }})" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"><x-lucide-ban class="h-4 w-4" /> Ghairi ziara</button>
+                    @endif
                     @unless($finished)
                         @if(in_array($state, ['waiting', 'skipped', 'called'], true))
                             <button type="button" wire:click="callPatient({{ $queue->id }})" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60"><x-lucide-megaphone class="h-4 w-4" /> {{ $state === 'called' ? 'Ita tena' : 'Ita' }}</button>
@@ -129,4 +132,23 @@
             </div>
         @endforelse
     </div>
+
+    <x-modal :show="$cancelQueue !== null" title="Ghairi ziara" close="$set('cancelQueueId', null)" maxWidth="md">
+        @if($cancelQueue)
+            <form wire:submit="cancelVisit" class="space-y-4">
+                <p class="text-sm text-slate-600 dark:text-slate-300">
+                    Ziara ya <span class="font-semibold text-slate-900 dark:text-slate-100">{{ $cancelQueue->patient?->fullName() }}</span> ({{ $cancelQueue->visit->visit_number }}) itafungwa pamoja na foleni zake na bili isiyolipwa. Taarifa hazifutwi, zinabaki kwenye historia.
+                </p>
+                <div>
+                    <label for="cancel-reason" class="text-sm font-medium text-slate-700 dark:text-slate-200">Sababu</label>
+                    <textarea id="cancel-reason" wire:model="cancelReason" rows="3" placeholder="Mfano: amesajiliwa mara mbili, ameondoka bila huduma" class="mt-1 w-full rounded-md border-slate-300 text-sm dark:border-slate-700 dark:bg-slate-900"></textarea>
+                    @error('cancelReason')<p class="mt-1 text-sm text-rose-600">{{ $message }}</p>@enderror
+                </div>
+                <div class="flex justify-end gap-2">
+                    <x-secondary-button type="button" wire:click="$set('cancelQueueId', null)">Acha</x-secondary-button>
+                    <button type="submit" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60"><x-lucide-ban class="h-4 w-4" /> Ghairi ziara</button>
+                </div>
+            </form>
+        @endif
+    </x-modal>
 </div>

@@ -30,6 +30,7 @@ use App\Services\BillingOnlySettlementService;
 use App\Services\ClinicalEncounterService;
 use App\Services\MedicineCatalogService;
 use App\Services\PaymentConfirmationService;
+use App\Services\VisitCancellationService;
 use App\Services\WorkflowModeService;
 use Database\Seeders\DepartmentSeeder;
 use Database\Seeders\MinimalIcd10Seeder;
@@ -662,6 +663,76 @@ class BillingOnlyConsultationTest extends TestCase
                 ->assertSet('workflowBlocked', null);
             $this->assertSame(VisitStatus::InConsultation, $visit->refresh()->visit_status);
         }
+    }
+
+    public function test_consultation_opens_after_reception_skipped_or_finished_the_opd_queue_ticket(): void
+    {
+        $this->billingOnly();
+        foreach (['skip', 'complete'] as $action) {
+            $visit = $this->opdVisit();
+            $visit->update(['visit_status' => VisitStatus::AwaitingDepartment]);
+            Livewire::withQueryParams([])->test(Queue::class)->call($action, $visit->current_queue_id);
+            $this->assertNotSame(QueueStatus::Waiting, $visit->currentQueue()->first()->queue_status);
+
+            Livewire::test(Consultation::class, ['visit' => $visit->refresh()])
+                ->assertStatus(200)
+                ->assertSet('workflowBlocked', null);
+            $this->assertSame(VisitStatus::InConsultation, $visit->refresh()->visit_status);
+        }
+    }
+
+    public function test_admin_cancels_an_unpaid_visit_from_the_reception_queue_with_a_reason(): void
+    {
+        $visit = $this->opdVisit();
+        $visit->update(['visit_status' => VisitStatus::AwaitingDepartment]);
+        $invoice = Invoice::query()->create([
+            'facility_id' => $visit->facility_id, 'patient_id' => $visit->patient_id, 'visit_id' => $visit->id,
+            'invoice_number' => 'INV-CANCEL-1', 'payer_type' => 'cash', 'status' => 'open', 'invoice_status' => 'pending',
+            'patient_amount' => 5000, 'total_amount' => 5000, 'balance_amount' => 5000, 'currency' => 'TZS', 'issued_at' => now(), 'created_by' => $this->admin->id,
+        ]);
+        $queueId = $visit->current_queue_id;
+
+        Livewire::withQueryParams([])->test(Queue::class)
+            ->assertSee('Ghairi ziara')
+            ->call('confirmCancelVisit', $queueId)
+            ->assertSee('Sababu')
+            ->set('cancelReason', '')
+            ->call('cancelVisit')
+            ->assertHasErrors('cancelReason')
+            ->set('cancelReason', 'Amesajiliwa mara mbili')
+            ->call('cancelVisit')
+            ->assertHasNoErrors()
+            ->assertSet('cancelQueueId', null);
+
+        $visit->refresh();
+        $this->assertSame(VisitStatus::Cancelled, $visit->visit_status);
+        $this->assertSame('Amesajiliwa mara mbili', $visit->cancellation_reason);
+        $this->assertSame(QueueStatus::Cancelled, PatientQueue::query()->findOrFail($queueId)->queue_status);
+        $this->assertSame('cancelled', $invoice->refresh()->status);
+        $this->assertSame(0.0, (float) $invoice->balance_amount);
+        $this->assertSame(1, Patient::query()->count());
+
+        $receptionist = User::factory()->create();
+        $receptionist->assignRole('receptionist');
+        $this->assertFalse(app(VisitCancellationService::class)->canCancel($receptionist));
+    }
+
+    public function test_visit_with_a_payment_cannot_be_cancelled(): void
+    {
+        $visit = $this->opdVisit();
+        Invoice::query()->create([
+            'facility_id' => $visit->facility_id, 'patient_id' => $visit->patient_id, 'visit_id' => $visit->id,
+            'invoice_number' => 'INV-CANCEL-2', 'payer_type' => 'cash', 'status' => 'paid', 'invoice_status' => 'paid',
+            'patient_amount' => 5000, 'total_amount' => 5000, 'paid_amount' => 5000, 'balance_amount' => 0, 'currency' => 'TZS', 'issued_at' => now(), 'created_by' => $this->admin->id,
+        ]);
+
+        Livewire::withQueryParams([])->test(Queue::class)
+            ->call('confirmCancelVisit', $visit->current_queue_id)
+            ->set('cancelReason', 'Ameondoka')
+            ->call('cancelVisit')
+            ->assertHasErrors('cancelReason')
+            ->assertSee('Ziara hii ina malipo yaliyopokelewa, haiwezi kughairiwa.');
+        $this->assertNotSame(VisitStatus::Cancelled, $visit->refresh()->visit_status);
     }
 
     public function test_orders_tab_shows_lab_prices_and_the_medicine_total_for_the_quantity(): void

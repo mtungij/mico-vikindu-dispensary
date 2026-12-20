@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\PatientQueue;
 use App\Services\BillingOnlySettlementService;
 use App\Services\LaboratoryReportService;
+use App\Services\VisitCancellationService;
 use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -46,6 +47,11 @@ class Queue extends Component
 
     #[Url(as: 'q')]
     public string $search = '';
+
+    /** Queue row whose visit the admin is cancelling, and why. */
+    public ?int $cancelQueueId = null;
+
+    public string $cancelReason = '';
 
     public function mount(): void
     {
@@ -99,7 +105,37 @@ class Queue extends Component
         Notifier::success('Mgonjwa amerudishwa kwenye foleni ya daktari.');
     }
 
-    public function render(LaboratoryReportService $reports, BillingOnlySettlementService $billingOnly): View
+    public function confirmCancelVisit(int $queueId, VisitCancellationService $cancellation): void
+    {
+        abort_unless($cancellation->canCancel(auth()->user()), 403);
+        $this->resetErrorBag();
+        $this->cancelQueueId = $queueId;
+        $this->cancelReason = '';
+    }
+
+    public function cancelVisit(VisitCancellationService $cancellation): void
+    {
+        abort_unless($cancellation->canCancel(auth()->user()), 403);
+        $this->resetErrorBag();
+        $queue = PatientQueue::query()->forCurrentFacility()->with('visit')->find($this->cancelQueueId);
+        if (! $queue?->visit) {
+            $this->reset('cancelQueueId', 'cancelReason');
+
+            return;
+        }
+
+        try {
+            $cancellation->cancel($queue->visit, auth()->user(), $this->cancelReason);
+        } catch (ValidationException $exception) {
+            $this->addError('cancelReason', collect($exception->errors())->flatten()->first());
+
+            return;
+        }
+        $this->reset('cancelQueueId', 'cancelReason');
+        Notifier::success('Ziara imeghairiwa.');
+    }
+
+    public function render(LaboratoryReportService $reports, BillingOnlySettlementService $billingOnly, VisitCancellationService $cancellation): View
     {
         $counts = $this->baseQuery(withStatus: false)
             ->selectRaw('queue_status, COUNT(*) as total')
@@ -132,6 +168,8 @@ class Queue extends Component
 
         return view('livewire.reception.queue', [
             'returnable' => $returnable,
+            'canCancelVisits' => $cancellation->canCancel(auth()->user()),
+            'cancelQueue' => $this->cancelQueueId ? $queues->firstWhere('id', $this->cancelQueueId) : null,
             'queues' => $queues,
             'counts' => $counts,
             'departments' => Department::query()->forCurrentFacility()->where('queue_enabled', true)->where('is_active', true)->orderBy('name')->get(),

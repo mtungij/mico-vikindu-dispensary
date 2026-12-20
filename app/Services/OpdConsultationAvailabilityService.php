@@ -46,9 +46,10 @@ class OpdConsultationAvailabilityService
                 VisitStatus::AwaitingDoctorReview => 'conflict',
                 default => null,
             };
-            $waitingAtOpd = $visit->currentDepartment?->code === 'OPD'
+            $atOpd = $visit->currentDepartment?->code === 'OPD'
                 && in_array($visit->visit_status, [VisitStatus::InProgress, VisitStatus::InQueue, VisitStatus::InConsultation, VisitStatus::AwaitingDepartment,
-                    VisitStatus::Registered, VisitStatus::Waiting, VisitStatus::Called, VisitStatus::Serving], true)
+                    VisitStatus::Registered, VisitStatus::Waiting, VisitStatus::Called, VisitStatus::Serving], true);
+            $waitingAtOpd = $atOpd
                 && $visit->queues()->where('facility_id', $visit->facility_id)->where('department_id', $visit->current_department_id)
                     ->whereIn('queue_status', ['waiting', 'called', 'serving'])->exists();
             // A billing-only visit sent back to the doctor gets a new consultation.
@@ -56,7 +57,9 @@ class OpdConsultationAvailabilityService
             if (! $reason && $latest?->isTerminal() && ! $reopened) {
                 $reason = 'consultation_completed';
             }
-            if (! $reason && $waitingAtOpd) {
+            // The visit itself still waits at OPD even when its queue ticket was skipped or
+            // marked done at reception, so the doctor can still see the patient.
+            if (! $reason && $atOpd) {
                 return ['allowed' => true];
             }
         }

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Admin-only: cancel a visit that should not have been opened (registered twice,
+ * Reception or admin: cancel a visit that should not have been opened (registered twice,
  * or the patient left before being served). Nothing is deleted: the visit, its
  * queues and its unpaid bill are marked cancelled and the reason is kept.
  */
@@ -21,7 +21,7 @@ class VisitCancellationService
 
     public function canCancel($user): bool
     {
-        return $user !== null && $user->can('reception.cancel-visit') && $user->can('workflow.manage-settings');
+        return $user !== null && $user->can('reception.cancel-visit');
     }
 
     public function cancel(Visit $visit, $actor, string $reason): Visit

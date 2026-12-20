@@ -681,7 +681,7 @@ class BillingOnlyConsultationTest extends TestCase
         }
     }
 
-    public function test_admin_cancels_an_unpaid_visit_from_the_reception_queue_with_a_reason(): void
+    public function test_reception_cancels_an_unpaid_visit_from_the_reception_queue_with_a_reason(): void
     {
         $visit = $this->opdVisit();
         $visit->update(['visit_status' => VisitStatus::AwaitingDepartment]);
@@ -714,7 +714,10 @@ class BillingOnlyConsultationTest extends TestCase
 
         $receptionist = User::factory()->create();
         $receptionist->assignRole('receptionist');
-        $this->assertFalse(app(VisitCancellationService::class)->canCancel($receptionist));
+        $this->assertTrue(app(VisitCancellationService::class)->canCancel($receptionist));
+        $doctor = User::factory()->create();
+        $doctor->assignRole('doctor');
+        $this->assertFalse(app(VisitCancellationService::class)->canCancel($doctor));
     }
 
     public function test_visit_with_a_payment_cannot_be_cancelled(): void

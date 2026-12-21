@@ -54,6 +54,11 @@ class AuthenticationTest extends TestCase
             ->assertHeader('X-Content-Type-Options', 'nosniff')
             ->assertHeaderMissing('Set-Cookie');
         $this->assertSame(Storage::disk('public')->get($facility->logo_path), file_get_contents($response->baseResponse->getFile()->getPathname()));
+
+        // The sidebar uses the same route, so the logo shows even without the public/storage link.
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertSee('src="'.route('facility.logo', ['v' => $facility->updated_at->timestamp]).'"', false)
+            ->assertDontSee('storage/'.$facility->logo_path, false);
     }
 
     public function test_missing_and_invalid_logo_files_render_the_fallback_without_an_image_request(): void

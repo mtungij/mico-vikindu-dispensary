@@ -26,6 +26,11 @@ class Index extends Component
             'description' => 'Mgonjwa wa emergency anaenda moja kwa moja kwenye huduma bila kulipa kwanza. Ukizima, hata emergency analipa kwanza.',
             'default' => true,
         ],
+        'allow_payment_refunds' => [
+            'label' => 'Ruhusu kurudisha pesa',
+            'description' => 'Kitufe cha "Rudisha pesa" kinaonekana kwenye bili kwa dawa au procedure iliyolipiwa leo, kwa mwenye ruhusa ya kupokea malipo. Ukizima, kitufe kinafichwa.',
+            'default' => false,
+        ],
         'require_doctor_review_after_laboratory' => [
             'label' => 'Daktari apitie majibu ya maabara',
             'description' => 'Majibu ya maabara yakitoka, daktari lazima ayapitie kabla visit haijafungwa.',

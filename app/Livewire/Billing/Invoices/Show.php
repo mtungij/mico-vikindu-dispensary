@@ -5,12 +5,15 @@ namespace App\Livewire\Billing\Invoices;
 use App\Livewire\Forms\CashierSessionOpenForm;
 use App\Models\CashierSession;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
+use App\Models\PaymentRefund;
 use App\Models\Prescription;
 use App\Services\CashierSessionService;
 use App\Services\InvoiceStatusService;
 use App\Services\PaymentConfirmationService;
+use App\Services\PaymentRefundService;
 use App\Services\PrescriptionBillingService;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +45,13 @@ class Show extends Component
 
     /** Receipt offered for printing right after a payment is confirmed. */
     public ?int $receiptToPrintId = null;
+
+    /** Paid medicine or procedure being refunded, how many units, and why. */
+    public ?int $refundItemId = null;
+
+    public string $refundQuantity = '1';
+
+    public string $refundReason = '';
 
     public bool $showOpenSessionPrompt = false;
 
@@ -282,7 +292,16 @@ class Show extends Component
 
     public function render()
     {
+        $refunds = app(PaymentRefundService::class);
+        $refundable = $refunds->canRefund(auth()->user())
+            ? $this->invoice->items->mapWithKeys(fn (InvoiceItem $item) => [$item->id => $refunds->refundableAmount($item)])->filter(fn ($amount) => $amount > 0)->all()
+            : [];
+        $refundItem = $this->refundItemId ? $this->invoice->items->firstWhere('id', $this->refundItemId) : null;
+
         return view('livewire.billing.invoices.show', [
+            'refundable' => $refundable,
+            'refundItem' => $refundItem,
+            'invoiceRefunds' => PaymentRefund::query()->where('invoice_id', $this->invoice->id)->where('status', 'processed')->latest('id')->get(),
             'methods' => PaymentMethod::query()
                 ->forCurrentFacility()
                 ->where('is_active', true)
@@ -292,6 +311,48 @@ class Show extends Component
             'title' => $this->invoice->invoice_number,
             'description' => 'Invoice details, payer split and payments.',
         ]);
+    }
+
+    public function openRefund(int $itemId, PaymentRefundService $refunds): void
+    {
+        abort_unless($refunds->canRefund(auth()->user()), 403);
+        $item = $this->invoice->items()->findOrFail($itemId);
+        $this->resetErrorBag();
+        $this->refundItemId = $item->id;
+        $this->refundQuantity = rtrim(rtrim(number_format((float) $item->quantity, 3, '.', ''), '0'), '.');
+        $this->refundReason = '';
+    }
+
+    public function closeRefund(): void
+    {
+        $this->reset('refundItemId', 'refundQuantity', 'refundReason');
+    }
+
+    public function refund(PaymentRefundService $refunds): void
+    {
+        abort_unless($refunds->canRefund(auth()->user()), 403);
+        $this->resetErrorBag();
+        $item = $this->invoice->items()->findOrFail($this->refundItemId);
+        if (! is_numeric($this->refundQuantity)) {
+            $this->addError('refundQuantity', 'Andika idadi sahihi.');
+
+            return;
+        }
+
+        try {
+            $refund = $refunds->refund($item, (float) $this->refundQuantity, $this->refundReason, auth()->user());
+        } catch (ValidationException $exception) {
+            foreach ($exception->errors() as $field => $messages) {
+                $this->addError($field, $messages[0]);
+            }
+
+            return;
+        }
+
+        $this->closeRefund();
+        $this->invoice = $this->loadInvoice($this->invoice->refresh());
+        Notifier::success('Pesa TSh '.number_format((float) $refund->amount).' imerudishwa.');
+        $this->js('window.open('.json_encode(route('billing.refunds.print', $refund)).", 'refund-receipt', 'width=420,height=720')");
     }
 
     public function closeReceiptModal(): void

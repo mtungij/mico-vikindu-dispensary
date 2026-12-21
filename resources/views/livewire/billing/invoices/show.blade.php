@@ -100,7 +100,11 @@
                             <td class="px-3 py-2">{{ number_format(max(0, (float) $item->patient_amount - (float) $item->paid_amount), 2) }}</td>
                             <td class="px-3 py-2">@if($medicineFinancial){{ rtrim(rtrim($medicineFinancial['paid_quantity'], '0'), '.') }} / {{ rtrim(rtrim($medicineFinancial['prescribed_quantity'], '0'), '.') }}@else—@endif</td>
                             <td class="px-3 py-2">{{ number_format($item->insurance_amount, 2) }}</td>
-                            <td class="px-3 py-2">{{ $medicineFinancial && (float) $medicineFinancial['paid_quantity'] > 0 && ! $medicineFinancial['financially_cleared'] ? 'Partially Paid' : $item->status }}</td>
+                            <td class="px-3 py-2">{{ $medicineFinancial && (float) $medicineFinancial['paid_quantity'] > 0 && ! $medicineFinancial['financially_cleared'] ? 'Partially Paid' : $item->status }}
+                                @isset($refundable[$item->id])
+                                    <button type="button" wire:click="openRefund({{ $item->id }})" class="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"><x-lucide-undo-2 class="h-3.5 w-3.5" /> Rudisha pesa</button>
+                                @endisset
+                            </td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -127,8 +131,47 @@
             @empty
                 <p class="py-6 text-sm text-slate-500">Hakuna malipo.</p>
             @endforelse
+            @foreach($invoiceRefunds as $invoiceRefund)
+                <div class="flex items-center justify-between gap-3 py-3 text-sm text-rose-700 dark:text-rose-300">
+                    <span class="min-w-0">{{ $invoiceRefund->refund_number }} - Pesa iliyorudishwa<span class="block text-xs text-slate-500">{{ $invoiceRefund->itemSummary()['item'] }} · {{ $invoiceRefund->reason }}</span></span>
+                    <span class="flex items-center gap-3">
+                        <span class="tabular-nums">-{{ number_format($invoiceRefund->amount, 2) }}</span>
+                        <a href="{{ route('billing.refunds.print', $invoiceRefund) }}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"><x-lucide-printer class="h-3.5 w-3.5" /> Risiti</a>
+                    </span>
+                </div>
+            @endforeach
         </div>
     </x-card>
+
+    @if($refundItem)
+        @php
+            $refundQty = (float) $refundItem->quantity;
+            $refundUnit = $refundQty > 0 ? (float) $refundItem->patient_amount / $refundQty : 0;
+        @endphp
+        <x-modal :show="true" title="Rudisha pesa" close="closeRefund" maxWidth="md">
+            <form wire:submit="refund" wire:confirm="Thibitisha kurudisha pesa kwa mgonjwa?" class="space-y-4" x-data="{ qty: $wire.entangle('refundQuantity'), unit: {{ $refundUnit }} }">
+                <div class="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
+                    <p class="font-semibold text-slate-900 dark:text-slate-100">{{ $refundItem->description_snapshot ?? $refundItem->description }}</p>
+                    <p class="text-slate-500">Imelipiwa leo: TSh {{ number_format($refundable[$refundItem->id] ?? 0, 2) }} · Idadi: {{ rtrim(rtrim(number_format($refundQty, 3, '.', ''), '0'), '.') }}</p>
+                </div>
+                <div>
+                    <label for="refund-quantity" class="text-sm font-medium text-slate-700 dark:text-slate-200">Idadi inayorudishwa</label>
+                    <input id="refund-quantity" type="number" min="1" step="any" max="{{ $refundQty }}" x-model="qty" class="mt-1 w-full rounded-md border-slate-300 text-sm dark:border-slate-700 dark:bg-slate-900">
+                    @error('refundQuantity')<p class="mt-1 text-sm text-rose-600">{{ $message }}</p>@enderror
+                </div>
+                <p class="text-sm">Pesa ya kurudisha: <span class="font-semibold" x-text="'TSh ' + Math.round((parseFloat(qty) || 0) * unit).toLocaleString()"></span></p>
+                <div>
+                    <label for="refund-reason" class="text-sm font-medium text-slate-700 dark:text-slate-200">Sababu</label>
+                    <textarea id="refund-reason" wire:model="refundReason" rows="2" placeholder="Mfano: kipimo negative, dawa haikuhitajika" class="mt-1 w-full rounded-md border-slate-300 text-sm dark:border-slate-700 dark:bg-slate-900"></textarea>
+                    @error('refundReason')<p class="mt-1 text-sm text-rose-600">{{ $message }}</p>@enderror
+                </div>
+                <div class="flex justify-end gap-2">
+                    <x-secondary-button type="button" wire:click="closeRefund">Acha</x-secondary-button>
+                    <button type="submit" wire:loading.attr="disabled" class="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60"><x-lucide-undo-2 class="h-4 w-4" /> Rudisha pesa</button>
+                </div>
+            </form>
+        </x-modal>
+    @endif
 
     @php
         $receiptToPrint = ($receiptToPrintId ?? null) ? $invoice->receipts->firstWhere('id', $receiptToPrintId) : null;

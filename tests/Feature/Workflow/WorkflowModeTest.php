@@ -119,7 +119,7 @@ class WorkflowModeTest extends TestCase
             ->assertSee('Daktari apitie majibu ya maabara')
             ->assertDontSee('Use Triage Before Opd')
             ->assertDontSee('Enable Queue Sms Notifications')
-            ->assertSet('settings', ['allow_emergency_override' => true, 'require_doctor_review_after_laboratory' => true])
+            ->assertSet('settings', ['allow_emergency_override' => true, 'allow_payment_refunds' => false, 'require_doctor_review_after_laboratory' => true])
             ->set('settings.allow_emergency_override', false)
             ->set('settings.require_doctor_review_after_laboratory', false)
             ->call('save');
@@ -130,7 +130,7 @@ class WorkflowModeTest extends TestCase
         $this->assertEquals($legacy, $values['use_triage_before_opd'] ?? null);
 
         Livewire::actingAs($admin)->test(WorkflowSettings::class)
-            ->assertSet('settings', ['allow_emergency_override' => false, 'require_doctor_review_after_laboratory' => false]);
+            ->assertSet('settings', ['allow_emergency_override' => false, 'allow_payment_refunds' => false, 'require_doctor_review_after_laboratory' => false]);
     }
 
     public function test_workflow_mode_cannot_be_mass_assigned_through_visit_data(): void

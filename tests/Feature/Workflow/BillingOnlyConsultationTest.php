@@ -12,6 +12,7 @@ use App\Livewire\Billing\Dashboard;
 use App\Livewire\Billing\Invoices\Show;
 use App\Livewire\Opd\Consultation;
 use App\Livewire\Reception\Queue;
+use App\Livewire\Settings\Workflow\Index;
 use App\Models\ClinicalEncounter;
 use App\Models\Department;
 use App\Models\Facility;
@@ -19,7 +20,9 @@ use App\Models\Invoice;
 use App\Models\MedicineUnit;
 use App\Models\Patient;
 use App\Models\PatientQueue;
+use App\Models\PaymentAllocation;
 use App\Models\PaymentMethod;
+use App\Models\PaymentRefund;
 use App\Models\Permission;
 use App\Models\Service;
 use App\Models\ServiceCategory;
@@ -27,9 +30,11 @@ use App\Models\ServicePrice;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\BillingOnlySettlementService;
+use App\Services\CashierSessionService;
 use App\Services\ClinicalEncounterService;
 use App\Services\MedicineCatalogService;
 use App\Services\PaymentConfirmationService;
+use App\Services\PaymentRefundService;
 use App\Services\VisitCancellationService;
 use App\Services\WorkflowModeService;
 use Database\Seeders\DepartmentSeeder;
@@ -744,6 +749,96 @@ class BillingOnlyConsultationTest extends TestCase
         $this->assertNotSame(VisitStatus::Cancelled, $visit->refresh()->visit_status);
     }
 
+    public function test_refund_button_is_switched_on_and_off_in_workflow_settings(): void
+    {
+        $this->billingOnly();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $this->pay($invoice, 1825);
+        $medicine = $invoice->items()->where('item_type', 'medicine')->sole();
+
+        Livewire::test(Index::class)
+            ->assertSee('Ruhusu kurudisha pesa')
+            ->assertSet('settings.allow_payment_refunds', false);
+        Livewire::test(Show::class, ['invoice' => $invoice->refresh()])->assertDontSeeHtml('wire:click="openRefund(');
+        $this->assertFalse(app(PaymentRefundService::class)->canRefund($this->admin));
+
+        $this->enableRefunds();
+        Livewire::test(Show::class, ['invoice' => $invoice->refresh()])->assertSeeHtml('wire:click="openRefund('.$medicine->id.')"');
+
+        Livewire::test(Index::class)->set('settings.allow_payment_refunds', false)->call('save');
+        Livewire::test(Show::class, ['invoice' => $invoice->refresh()])->assertDontSeeHtml('wire:click="openRefund(');
+    }
+
+    public function test_reception_refunds_unused_medicine_and_collections_drop_by_the_refund(): void
+    {
+        $this->billingOnly();
+        $this->enableRefunds();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $session = app(CashierSessionService::class)->openSession($this->admin, 'morning', 0);
+        $invoice = $visit->invoice()->sole();
+        $this->pay($invoice, 1825);
+        $medicine = $invoice->items()->where('item_type', 'medicine')->sole();
+        $lab = $invoice->items()->where('item_type', 'laboratory_test')->sole();
+
+        $screen = Livewire::test(Show::class, ['invoice' => $invoice->refresh()])
+            ->assertSeeHtml('wire:click="openRefund('.$medicine->id.')"')
+            ->assertDontSeeHtml('wire:click="openRefund('.$lab->id.')"')
+            ->call('openRefund', $medicine->id)
+            ->assertSet('refundQuantity', '3')
+            ->set('refundQuantity', '2')
+            ->call('refund')
+            ->assertHasErrors('refundReason')
+            ->set('refundReason', 'Kipimo negative')
+            ->call('refund')
+            ->assertHasNoErrors()
+            ->assertSet('refundItemId', null)
+            ->assertSee('Pesa iliyorudishwa');
+
+        $refund = PaymentRefund::query()->sole();
+        $this->assertSame('550.00', $refund->amount);
+        $this->assertSame('processed', $refund->status);
+        $this->assertSame($session->id, $refund->cashier_session_id);
+        $medicine->refresh();
+        $this->assertSame(1.0, (float) $medicine->quantity);
+        $this->assertSame(275.0, (float) $medicine->patient_amount);
+        $invoice->refresh();
+        $this->assertSame(550.0, (float) $invoice->refunded_amount);
+        $this->assertSame(1275.0, (float) $invoice->paid_amount);
+        $this->assertSame(0.0, (float) $invoice->balance_amount);
+        $this->assertSame(1275.0, (float) PaymentAllocation::query()->whereNull('reversed_at')->sum('allocated_amount'));
+        $this->assertSame(1275.0, app(CashierSessionService::class)->calculateExpectedCash($session->refresh()));
+        $this->get(route('billing.refunds.print', $refund))->assertOk()
+            ->assertSee('RISITI YA KURUDISHA PESA')->assertSee($refund->refund_number)->assertSee('Kipimo negative')->assertSee('550.00');
+
+        // Only one unit is left, and it can still be returned; the lab test never can.
+        $screen->call('openRefund', $medicine->id)->set('refundQuantity', '2')->set('refundReason', 'Haikuhitajika')
+            ->call('refund')->assertHasErrors('refundQuantity')
+            ->set('refundQuantity', '1')->call('refund')->assertHasNoErrors();
+        $this->assertSame('cancelled', $medicine->refresh()->status);
+        $this->assertSame(1000.0, (float) $invoice->refresh()->paid_amount);
+        $this->assertSame(0.0, app(PaymentRefundService::class)->refundableAmount($lab));
+    }
+
+    public function test_payments_from_earlier_days_cannot_be_refunded(): void
+    {
+        $this->billingOnly();
+        $this->enableRefunds();
+        [$visit, $encounter] = $this->consultationWithOrders();
+        app(ClinicalEncounterService::class)->completeEncounter($encounter->refresh(), $this->admin);
+        $invoice = $visit->invoice()->sole();
+        $this->pay($invoice, 1825);
+        $invoice->payments()->update(['payment_date' => now()->subDay()]);
+        $medicine = $invoice->items()->where('item_type', 'medicine')->sole();
+
+        $this->assertSame(0.0, app(PaymentRefundService::class)->refundableAmount($medicine));
+        Livewire::test(Show::class, ['invoice' => $invoice->refresh()])->assertDontSeeHtml('wire:click="openRefund(');
+        $this->expectException(ValidationException::class);
+        app(PaymentRefundService::class)->refund($medicine, 1, 'Kipimo negative', $this->admin);
+    }
+
     public function test_orders_tab_shows_lab_prices_and_the_medicine_total_for_the_quantity(): void
     {
         $visit = $this->opdVisit();
@@ -831,6 +926,12 @@ class BillingOnlyConsultationTest extends TestCase
             'name' => 'Amoxicillin 500mg', 'code' => 'AMOX500', 'purchase_unit_id' => $unit->id, 'dispensing_unit_id' => $unit->id,
             'pack_size' => 1, 'purchase_to_dispensing_factor' => 1, 'reorder_level' => 0, 'is_active' => true, 'cash_price' => 275,
         ], $this->admin)->id;
+    }
+
+    private function enableRefunds(): void
+    {
+        Livewire::test(Index::class)->set('settings.allow_payment_refunds', true)->call('save');
+        $this->assertTrue(app(PaymentRefundService::class)->enabled());
     }
 
     private function pay(Invoice $invoice, int $amount, ?array $allocations = null): void

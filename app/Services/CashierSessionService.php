@@ -6,6 +6,7 @@ use App\Models\CashierSession;
 use App\Models\Facility;
 use App\Models\FacilitySetting;
 use App\Models\PaymentMethod;
+use App\Models\PaymentRefund;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -142,8 +143,14 @@ class CashierSessionService
             ->whereIn('payment_method_id', $cashMethods)
             ->where('status', 'confirmed')
             ->sum('amount');
+        // Money handed back at this desk leaves the drawer.
+        $refunded = PaymentRefund::query()
+            ->where('cashier_session_id', $session->id)
+            ->where('status', 'processed')
+            ->whereIn('refund_method_id', $cashMethods)
+            ->sum('amount');
 
-        return round((float) $session->opening_float + (float) $cash, 2);
+        return round((float) $session->opening_float + (float) $cash - (float) $refunded, 2);
     }
 
     public function paymentTotals(CashierSession $session): array
@@ -174,6 +181,24 @@ class CashierSessionService
             $totals['non_cash'] += $amount;
             if (array_key_exists((string) $type, $totals)) {
                 $totals[(string) $type] += $amount;
+            }
+        }
+
+        $refunds = PaymentRefund::query()->with('method')
+            ->where('cashier_session_id', $session->id)
+            ->where('status', 'processed')
+            ->get();
+        $totals['refunds'] = round((float) $refunds->sum('amount'), 2);
+        foreach ($refunds as $refund) {
+            $amount = (float) $refund->amount;
+            if ($refund->method?->is_cash) {
+                $totals['cash'] -= $amount;
+
+                continue;
+            }
+            $totals['non_cash'] -= $amount;
+            if (array_key_exists((string) $refund->method?->type, $totals)) {
+                $totals[(string) $refund->method->type] -= $amount;
             }
         }
 

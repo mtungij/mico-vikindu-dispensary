@@ -8,6 +8,7 @@ use App\Http\Controllers\Billing\BillingInvoicePrintController;
 use App\Http\Controllers\Reception\VisitTicketPrintController;
 use App\Http\Controllers\Billing\CashierSessionPrintController;
 use App\Http\Controllers\Billing\ReceiptPrintController;
+use App\Http\Controllers\Billing\RefundPrintController;
 use App\Http\Controllers\Clinical\ClinicalEncounterPrintController;
 use App\Http\Controllers\Clinical\ReferralPrintController;
 use App\Http\Controllers\Dental\DentalAttachmentController;
@@ -358,6 +359,7 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
         Route::get('billing/invoices/{invoice}', BillingInvoiceShow::class)->middleware('permission:billing.view-invoice')->name('billing.invoices.show');
         Route::get('billing/invoices/{invoice}/print', BillingInvoicePrintController::class)->middleware('permission:billing.print-invoice')->name('billing.invoices.print');
         Route::get('billing/receipts/{receipt}/print', ReceiptPrintController::class)->middleware('permission:billing.reprint-receipt|billing.receive-payment')->name('billing.receipts.print');
+        Route::get('billing/refunds/{refund}/print', RefundPrintController::class)->middleware('permission:billing.receive-payment')->name('billing.refunds.print');
         Route::get('billing/deposits', BillingReport::class)->middleware('permission:billing.deposits.view')->defaults('type', 'deposits')->name('billing.deposits.index');
         Route::get('billing/credit-patients', BillingReport::class)->middleware('permission:billing.credit-profiles.view')->defaults('type', 'credit-patients')->name('billing.credit-patients.index');
         Route::get('billing/refunds', BillingReport::class)->middleware('permission:billing.request-refund|billing.process-refund')->defaults('type', 'refunds')->name('billing.refunds.index');

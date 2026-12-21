@@ -233,7 +233,13 @@ class BillingOnlyConsultationTest extends TestCase
             ->assertSee('Print risiti')
             ->assertSee(str_replace('/', '\\/', route('billing.receipts.print', $receipt)), false)
             ->call('closeReceiptModal')
-            ->assertSet('receiptToPrintId', null);
+            ->assertSet('receiptToPrintId', null)
+            ->set('receiptToPrintId', $receipt->id)
+            ->assertSee('finishReceiptPrint')
+            ->call('finishReceiptPrint')
+            ->assertSet('receiptToPrintId', null)
+            ->assertRedirect(route('billing.index'));
+        $this->get(route('billing.receipts.print', $receipt))->assertSee('onafterprint="if (window.opener) window.close()"', false);
     }
 
     public function test_receipt_groups_paid_services_and_prints_a_slip_for_each_department(): void

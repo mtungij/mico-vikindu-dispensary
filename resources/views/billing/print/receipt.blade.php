@@ -49,7 +49,7 @@
         }
     </style>
 </head>
-<body onload="window.print()">
+<body onload="window.print()" onafterprint="if (window.opener) window.close()">
 @if($patientReceipts->isEmpty())
 {{-- Patient copy --}}
 <div class="receipt">

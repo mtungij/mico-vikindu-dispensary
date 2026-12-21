@@ -299,6 +299,16 @@ class Show extends Component
         $this->receiptToPrintId = null;
     }
 
+    /** After printing, go back to the billing queue so the next patient's bill is one click away. */
+    public function finishReceiptPrint(): mixed
+    {
+        $this->receiptToPrintId = null;
+
+        return auth()->user()->can('billing.view-queue')
+            ? $this->redirectRoute('billing.index')
+            : $this->redirect(route('billing.invoices.show', $this->invoice));
+    }
+
     private function loadInvoice(Invoice $invoice): Invoice
     {
         return $invoice->load(['patient', 'visit', 'items.service', 'items.prescriptionItem.medicine.dispensingUnit', 'payments.method', 'receipts', 'handoffs.destinationDepartment']);

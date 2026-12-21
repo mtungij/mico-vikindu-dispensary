@@ -184,7 +184,7 @@
                 @endif
                 <div class="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 dark:border-slate-700 sm:flex-row sm:justify-between">
                     <x-secondary-button type="button" wire:click="closeReceiptModal">Funga</x-secondary-button>
-                    <x-primary-button type="button" x-on:click="print()"><x-lucide-printer class="h-4 w-4" /> Print risiti</x-primary-button>
+                    <x-primary-button type="button" x-on:click="print(); $wire.finishReceiptPrint()"><x-lucide-printer class="h-4 w-4" /> Print risiti</x-primary-button>
                 </div>
             </div>
         </x-modal>

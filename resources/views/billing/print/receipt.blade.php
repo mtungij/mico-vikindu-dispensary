@@ -49,7 +49,13 @@
         }
     </style>
 </head>
-<body onload="window.print()" onafterprint="if (window.opener) window.close()">
+<body>
+<script>
+    // Print on open, then close this receipt window. Firefox ignores close() while the
+    // print job still holds the page, so wait a moment after the print dialog ends.
+    window.addEventListener('afterprint', () => setTimeout(() => window.close(), 500));
+    window.addEventListener('load', () => window.print());
+</script>
 @if($patientReceipts->isEmpty())
 {{-- Patient copy --}}
 <div class="receipt">

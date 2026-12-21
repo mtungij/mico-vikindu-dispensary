@@ -239,7 +239,7 @@ class BillingOnlyConsultationTest extends TestCase
             ->call('finishReceiptPrint')
             ->assertSet('receiptToPrintId', null)
             ->assertRedirect(route('billing.index'));
-        $this->get(route('billing.receipts.print', $receipt))->assertSee('onafterprint="if (window.opener) window.close()"', false);
+        $this->get(route('billing.receipts.print', $receipt))->assertSee("window.addEventListener('afterprint', () => setTimeout(() => window.close(), 500));", false);
     }
 
     public function test_receipt_groups_paid_services_and_prints_a_slip_for_each_department(): void

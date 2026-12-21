@@ -28,7 +28,7 @@ class Index extends Component
         ],
         'allow_payment_refunds' => [
             'label' => 'Ruhusu kurudisha pesa',
-            'description' => 'Kitufe cha "Rudisha pesa" kinaonekana kwenye bili kwa dawa au procedure iliyolipiwa leo, kwa mwenye ruhusa ya kupokea malipo. Ukizima, kitufe kinafichwa.',
+            'description' => 'Kitufe cha "Rudisha pesa" kinaonekana kwenye bili kwa dawa, procedure au kipimo cha maabara kilicholipiwa leo, kwa mwenye ruhusa ya kupokea malipo. Ukizima, kitufe kinafichwa.',
             'default' => false,
         ],
         'require_doctor_review_after_laboratory' => [

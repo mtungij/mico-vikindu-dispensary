@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Give back money for a paid medicine or procedure the patient no longer needs
+ * Give back money for a paid medicine, procedure or laboratory test the patient no longer needs
  * (e.g. the test came back negative). An admin switches it on in workflow settings.
  * There is no approval step: whoever takes payments can refund, but only today's
  * payments, never more than was paid, and always with a reason.
@@ -23,7 +23,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PaymentRefundService
 {
-    public const REFUNDABLE_TYPES = ['medicine', 'procedure'];
+    public const REFUNDABLE_TYPES = ['medicine', 'procedure', 'laboratory_test'];
 
     public function __construct(
         private readonly BillingNumberService $numbers,
@@ -69,7 +69,7 @@ class PaymentRefundService
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($item->invoice_id);
             $item = InvoiceItem::query()->lockForUpdate()->findOrFail($item->id);
             if (! in_array($item->item_type, self::REFUNDABLE_TYPES, true)) {
-                throw ValidationException::withMessages(['refundQuantity' => 'Pesa inarudishwa kwa dawa au procedure tu.']);
+                throw ValidationException::withMessages(['refundQuantity' => 'Pesa inarudishwa kwa dawa, procedure au kipimo cha maabara tu.']);
             }
             if (in_array($item->status, ['cancelled', 'reversed'], true)) {
                 throw ValidationException::withMessages(['refundQuantity' => 'Huduma hii imeshafutwa.']);

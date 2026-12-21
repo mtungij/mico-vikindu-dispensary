@@ -785,7 +785,7 @@ class BillingOnlyConsultationTest extends TestCase
 
         $screen = Livewire::test(Show::class, ['invoice' => $invoice->refresh()])
             ->assertSeeHtml('wire:click="openRefund('.$medicine->id.')"')
-            ->assertDontSeeHtml('wire:click="openRefund('.$lab->id.')"')
+            ->assertSeeHtml('wire:click="openRefund('.$lab->id.')"')
             ->call('openRefund', $medicine->id)
             ->assertSet('refundQuantity', '3')
             ->set('refundQuantity', '2')
@@ -813,13 +813,20 @@ class BillingOnlyConsultationTest extends TestCase
         $this->get(route('billing.refunds.print', $refund))->assertOk()
             ->assertSee('RISITI YA KURUDISHA PESA')->assertSee($refund->refund_number)->assertSee('Kipimo negative')->assertSee('550.00');
 
-        // Only one unit is left, and it can still be returned; the lab test never can.
+        // Only one unit is left, and it can still be returned.
         $screen->call('openRefund', $medicine->id)->set('refundQuantity', '2')->set('refundReason', 'Haikuhitajika')
             ->call('refund')->assertHasErrors('refundQuantity')
             ->set('refundQuantity', '1')->call('refund')->assertHasNoErrors();
         $this->assertSame('cancelled', $medicine->refresh()->status);
         $this->assertSame(1000.0, (float) $invoice->refresh()->paid_amount);
-        $this->assertSame(0.0, app(PaymentRefundService::class)->refundableAmount($lab));
+
+        // A lab test the patient no longer needs is refunded in full.
+        $this->assertSame(1000.0, app(PaymentRefundService::class)->refundableAmount($lab));
+        $screen->call('openRefund', $lab->id)->set('refundReason', 'Hakwenda maabara')->call('refund')->assertHasNoErrors();
+        $this->assertSame('cancelled', $lab->refresh()->status);
+        $this->assertSame(0.0, (float) $invoice->refresh()->paid_amount);
+        $this->assertSame(1825.0, (float) $invoice->refunded_amount);
+        $this->assertSame(0.0, app(CashierSessionService::class)->calculateExpectedCash($session->refresh()));
     }
 
     public function test_payments_from_earlier_days_cannot_be_refunded(): void
